@@ -1,9 +1,8 @@
 import { Command, InvalidArgumentError, Option } from "commander";
-import { lstat, open, readFile, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createWriteStream, readFileSync } from "node:fs";
 import { once } from "node:events";
-import { randomBytes } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import process from "node:process";
@@ -525,10 +524,8 @@ export async function readAiInput(
 
 /** Help for the --output option of every download command. */
 export const DOWNLOAD_OUTPUT_HELP =
-  "Write the bytes to this file and print {saved, bytes}. A new or regular file is written beside it under a temporary name " +
-  "and renamed into place once complete, so a transfer that fails leaves it as it was, unless the directory won't take " +
-  "a new file. A symbolic link, or a target that is not a regular file, is written through directly. " +
-  "If omitted, the raw bytes are written to stdout.";
+  "Write the bytes to this file and print {saved, bytes}. A transfer that fails can leave a partial file. " +
+  "If omitted, or '-', the raw bytes are written to stdout.";
 
 /**
  * Refuse an empty `--output` before anything is downloaded. A shell expanding an
@@ -544,16 +541,14 @@ export function assertOutputPath(output: string | undefined): void {
 /**
  * Write a download response, the same way for every download command.
  *
- * - Without `output`, the body's exact bytes go to stdout as they arrive, and
+ * - Without `output`, or with `-`, the body's exact bytes go to stdout as they arrive, and
  *   nothing else is printed. A transfer that fails partway has already written
  *   what it received; the error goes to stderr and the exit code is 1.
- * - With `output`, the body streams to a temporary file beside it, which is
- *   renamed over `output` once the transfer completes, and `{saved, bytes}` is
- *   printed, followed by the fields of `summary` when given. A transfer that
- *   fails removes the temporary file, so `output` is either the whole file or
- *   untouched. A target that is a symbolic link or not a regular file, or
- *   whose directory won't take the temporary file, is written directly
- *   through its path instead, and a failed transfer can leave it partial.
+ * - With `output`, the body streams straight into that path, opened for
+ *   writing as 1.9.1 did (so /dev/null, a FIFO or a symbolic link works, and
+ *   a read-only file is refused), and `{saved, bytes}` is printed, followed by
+ *   the fields of `summary` when given. A transfer that fails can leave a
+ *   partial file at the path; the error goes to stderr and the exit code is 1.
  *
  * Neither path holds the file in memory.
  */
@@ -563,7 +558,8 @@ export async function writeDownload(
   output?: string,
   summary?: Record<string, unknown>,
 ): Promise<void> {
-  if (output === undefined) {
+  // `-` means stdout, as `--json -` and `--json-file -` mean stdin.
+  if (output === undefined || output === "-") {
     if (!res.body) {
       // A null body (a 204, or a fetch that doesn't stream) holds what it holds.
       await rt.writeOutBytes(new Uint8Array(await res.arrayBuffer()));
@@ -584,37 +580,9 @@ export async function writeDownload(
     return;
   }
 
-  // Only a missing target or a regular file takes the temporary file. A
-  // symbolic link (to anything: /dev/stdout is one) or any other non-regular
-  // target (/dev/null, a FIFO) is written through the path, since renaming
-  // over it would replace the link, device or pipe with a file. So is a target
-  // whose directory won't take a temporary file. Both are how the commands
-  // wrote every target through 1.9.1. lstat, not stat, so a link is seen.
-  const existing = await lstat(output).catch(() => undefined);
-  const handle =
-    existing === undefined || existing.isFile()
-      ? await openTemp(output).catch(() => undefined)
-      : undefined;
-  if (handle === undefined) {
-    await writeBody(res, createWriteStream(output));
-  } else {
-    try {
-      await writeBody(res, handle.file.createWriteStream());
-      await rename(handle.path, output);
-    } catch (err) {
-      await handle.file.close().catch(() => undefined);
-      await rm(handle.path, { force: true });
-      throw err;
-    }
-  }
+  await writeBody(res, createWriteStream(output));
   const { size } = await stat(output);
   printJson(rt, { saved: output, bytes: size, ...summary });
-}
-
-/** Create a temporary file beside `output`, in the same directory so the rename is atomic. */
-async function openTemp(output: string): Promise<{ path: string; file: FileHandle }> {
-  const path = join(dirname(output), `.${basename(output)}.${randomBytes(6).toString("hex")}.part`);
-  return { path, file: await open(path, "wx") };
 }
 
 /** Stream a response body into `dest`, which is closed when the body ends or fails. */

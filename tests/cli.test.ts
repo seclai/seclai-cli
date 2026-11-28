@@ -1,7 +1,8 @@
 import { describe, expect, test, vi, beforeEach, afterAll } from "vitest";
 import { PassThrough } from "node:stream";
-import { mkdtemp, writeFile, rm, readFile, readdir, lstat, chmod, symlink } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, readFile, lstat, chmod, symlink } from "node:fs/promises";
 import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { Command } from "commander";
 import os from "node:os";
 import path from "node:path";
@@ -3348,8 +3349,23 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
       const { io } = await ok([...argv, "--output", outPath]);
       expect(Buffer.compare(await readFile(outPath), Buffer.from(BINARY))).toBe(0);
       expect(JSON.parse(io.stdout)).toEqual({ saved: outPath, bytes: BINARY.length });
-      expect(await readdir(tmpDir)).toEqual(["export.zip"]);
     } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(DOWNLOADS)("%s %s %s --output - writes the exact bytes to stdout and no file", async (...argv) => {
+    const cwd = process.cwd();
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    try {
+      process.chdir(tmpDir);
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await ok([...argv, "--output", "-"]);
+      expect(io.stdout).toBe("");
+      expect(Buffer.compare(io.stdoutBytes, Buffer.from(BINARY))).toBe(0);
+      expect(existsSync(path.join(tmpDir, "-"))).toBe(false);
+    } finally {
+      process.chdir(cwd);
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
@@ -3384,11 +3400,10 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
     expect([...io.stdoutBytes]).toEqual([1, 2, 3, 4]);
   });
 
-  test.each(DOWNLOADS)("%s %s %s --output leaves no partial file when the transfer fails", async (...argv) => {
+  test.each(DOWNLOADS)("%s %s %s --output fails with exit 1 and no summary when the transfer fails", async (...argv) => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
     const outPath = path.join(tmpDir, "export.zip");
     try {
-      await writeFile(outPath, "previous download");
       let sent = false;
       mockState.nextDownload = new Response(
         new ReadableStream<Uint8Array>({
@@ -3406,9 +3421,24 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
       expect(io.exitCode).toBe(1);
       expect(io.stderr).toContain("connection reset");
       expect(io.stdout).toBe("");
-      expect(await readFile(outPath, "utf8")).toBe("previous download");
-      expect(await readdir(tmpDir)).toEqual(["export.zip"]);
     } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("--output refuses a target the user made read-only, as 1.9.1 did", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "report.parquet");
+    try {
+      await writeFile(outPath, "keep me");
+      await chmod(outPath, 0o444);
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await invoke(["sources", "exports", "download", "src_1", "exp_1", "--output", outPath]);
+      expect(io.exitCode).toBe(1);
+      expect(io.stderr).toContain("EACCES");
+      expect(await readFile(outPath, "utf8")).toBe("keep me");
+    } finally {
+      await chmod(outPath, 0o644).catch(() => undefined);
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
@@ -3489,7 +3519,6 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
       const { io } = await invoke(["sources", "exports", "download", "src_1", "exp_1", "--output", outPath]);
       expect(io.exitCode).toBe(1);
       expect(io.stderr).toContain(`'${outPath}'`);
-      expect(io.stderr).not.toContain(".part");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

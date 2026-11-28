@@ -144,18 +144,14 @@ instead and take `--limit` / `--offset`.
 **Downloads.** `sources exports download`, `agents runs download-attachment`
 and `contents attachments download` all behave the same way:
 
-- Without `--output`, the file's exact bytes go to stdout as they arrive, and
+- Without `--output`, or with `--output -`, the file's exact bytes go to stdout as they arrive, and
   nothing else is printed. Redirect or pipe them; don't let them hit the
   terminal. A transfer that fails partway has already written what it received;
   the error goes to stderr and the exit code is 1.
-- With `--output <path>`, the bytes go to a temporary file in the same
-  directory, which is renamed to `<path>` once the transfer completes, and
-  `{"saved": "<path>", "bytes": N}` is printed. A transfer that fails removes
-  the temporary file, so `<path>` is either the whole file or left as it was;
-  a process killed mid-transfer can leave the `.part` file behind. A `<path>`
-  that is a symbolic link or not a regular file (`/dev/null`, a pipe), or in a
-  directory that won't take a new file, is written directly through the path
-  instead, as through 1.9.1, so a failed transfer can leave it partial.
+- With `--output <path>`, the bytes are written to `<path>` as they arrive,
+  and `{"saved": "<path>", "bytes": N}` is printed. A transfer that fails
+  can leave a partial file at `<path>`; the error goes to stderr and the exit
+  code is 1.
 - Neither way holds the file in memory, so a large export is fine.
 
 **Blank values.** A positional `<…Id>` and a filter such as `--status` or
