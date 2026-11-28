@@ -342,7 +342,7 @@ export function register(program: Command, rt: CliRuntime): void {
       "--throw-on-incomplete",
       "Exit with an error instead of printing a run that has not finished, when the stream ends before the run " +
         "is done or the server answers with plain JSON for an unfinished run (with --stream). A broken stream " +
-        "exits with an error either way.",
+        "exits with an error either way, unless its done event had already arrived.",
     )
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {

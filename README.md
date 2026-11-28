@@ -314,7 +314,8 @@ seclai agents run <agentId> --json '{"input":"Hi"}' --stream --return-on-result
 
 # Exit with an error instead of printing a run that has not finished, when the
 # stream ends before the run is done or the server answers with plain JSON for
-# an unfinished run (a broken stream exits with an error either way)
+# an unfinished run (a broken stream exits with an error either way, unless
+# its done event had already arrived)
 seclai agents run <agentId> --json '{"input":"Hi"}' --stream --throw-on-incomplete
 ```
 
