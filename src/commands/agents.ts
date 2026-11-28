@@ -335,8 +335,8 @@ export function register(program: Command, rt: CliRuntime): void {
       "--timeout-ms <n>",
       "Client-side timeout in ms (default 60000 with --stream and --events, 300000 with --poll). With --poll, " +
         "no poll is sent at or after it, so a value no greater than --poll-interval-ms exits with an error " +
-        "without polling, unless the run had already ended (or, with --return-on-result, reported its result) " +
-        "when it started.",
+        "without polling, unless the start response shows the run already ended (or, with --return-on-result, " +
+        "its result reported).",
       parseNumber,
     )
     .option("--include-step-outputs", "Include step outputs (with --poll).")
