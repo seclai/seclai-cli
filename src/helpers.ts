@@ -1,5 +1,5 @@
 import { Command, InvalidArgumentError, Option } from "commander";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createWriteStream, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { basename } from "node:path";
@@ -525,7 +525,7 @@ export async function readAiInput(
 /** Help for the --output option of every download command. */
 export const DOWNLOAD_OUTPUT_HELP =
   "Write the bytes to this file and print {saved, bytes}. A transfer that fails can leave a partial file. " +
-  "If omitted, or '-', the raw bytes are written to stdout.";
+  "If omitted, or '-', the raw bytes are written to stdout; use ./- for a file named -.";
 
 /**
  * Refuse an empty `--output` before anything is downloaded. A shell expanding an
@@ -580,17 +580,25 @@ export async function writeDownload(
     return;
   }
 
-  await writeBody(res, createWriteStream(output));
-  const { size } = await stat(output);
-  printJson(rt, { saved: output, bytes: size, ...summary });
+  const bytes = await writeBody(res, createWriteStream(output));
+  printJson(rt, { saved: output, bytes, ...summary });
 }
 
-/** Stream a response body into `dest`, which is closed when the body ends or fails. */
-async function writeBody(res: Response, dest: NodeJS.WritableStream): Promise<void> {
+/**
+ * Stream a response body into `dest`, which is closed when the body ends or
+ * fails, and return the number of bytes written. Counted in transit, not read
+ * back from the target, whose size says nothing for /dev/null or a pipe.
+ */
+async function writeBody(res: Response, dest: NodeJS.WritableStream): Promise<number> {
   const body = res.body
     ? Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0])
     : Readable.from([new Uint8Array(await res.arrayBuffer())]);
+  let bytes = 0;
+  body.on("data", (chunk: Uint8Array) => {
+    bytes += chunk.byteLength;
+  });
   await pipeline(body, dest);
+  return bytes;
 }
 
 /**

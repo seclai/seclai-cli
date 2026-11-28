@@ -517,7 +517,7 @@ export function register(program: Command, rt: CliRuntime): void {
     .option(
       "--output <path>",
       `${DOWNLOAD_OUTPUT_HELP} ` +
-        "With a range, the summary printed also gives the response status (206 for a range of a non-empty file, 200 with the whole file when it is empty) " +
+        "With a range and a path, the summary printed also gives the response status (206 for a range of a non-empty file, 200 with the whole file when it is empty) " +
         "and its content_range.",
     )
     .action(async (runId: string, attachmentId: string, opts) => {

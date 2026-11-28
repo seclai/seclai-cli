@@ -3426,7 +3426,8 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
     }
   });
 
-  test("--output refuses a target the user made read-only, as 1.9.1 did", async () => {
+  // Root writes through a read-only mode, so the refusal can't be seen there.
+  test.skipIf(process.getuid?.() === 0)("--output refuses a target the user made read-only, as 1.9.1 did", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
     const outPath = path.join(tmpDir, "report.parquet");
     try {
@@ -3446,7 +3447,7 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
   test.each(DOWNLOADS)("%s %s %s --output /dev/null writes to the device", async (...argv) => {
     mockState.nextDownload = new Response(BINARY);
     const { io } = await ok([...argv, "--output", "/dev/null"]);
-    expect(JSON.parse(io.stdout)).toEqual({ saved: "/dev/null", bytes: 0 });
+    expect(JSON.parse(io.stdout)).toEqual({ saved: "/dev/null", bytes: BINARY.length });
   });
 
   test("--output to a FIFO writes into the pipe instead of replacing it with a file", async () => {

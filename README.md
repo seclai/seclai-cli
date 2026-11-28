@@ -139,7 +139,8 @@ Tokens are cached in `~/.seclai/sso/cache/` and auto-refreshed when expired.
   nothing else is printed. A transfer that fails partway has already written
   what it received; the error goes to stderr and the exit code is 1.
 - With `--output <path>`, the bytes are written to `<path>` as they arrive,
-  and `{"saved": "<path>", "bytes": N}` is printed. A transfer that fails
+  and `{"saved": "<path>", "bytes": N}` is printed, `N` being the bytes
+  written (use `./-` for a file named `-`). A transfer that fails
   can leave a partial file at `<path>`; the error goes to stderr and the exit
   code is 1.
 - Neither way holds the file in memory.
