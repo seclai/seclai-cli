@@ -5,7 +5,7 @@
 ### Changed
 
 - Require `@seclai/sdk` 1.10.0
-- Describe what `agents runs cancel` cancels on every API version: a run that has not ended (`queued`, `pending`, `processing`, `waiting_human` or `waiting_scheduled`), and, for a run started by another agent's `call_agent` step that is still waiting for it, the outermost calling run too. `email inbound cancel-queued` now says it cancels the queued runs, which end `cancelled` from `2026-11-08` and `failed` below it
+- Describe what `agents runs cancel` cancels on every API version: a run that has not ended (`queued`, `pending`, `processing`, `waiting_human` or `waiting_scheduled`), and, when another agent's `call_agent` step is still waiting for the run, also the outermost calling run and every run below it that has not reported its result. `email inbound cancel-queued` now says it cancels the queued runs, which end `cancelled` from `2026-11-08` and `failed` below it
 - Describe the `attachmentId` of `agents runs download-attachment` as the `id` of an entry in a run's or step's `attachments`, or the storage key that webhook and email links carry, rather than a key from run output manifests, which exist only below `2026-09-30`
 - Say in `api-version --help` and the README that from `2026-11-04` `evals criteria create` and `update` need a `step_id` naming the step carrying `run_result`, as the API reference now does, in place of a `display_result` or `streaming_result` step
 - Describe `--query` of `agents examples list` as what the agent should do, ranked by match, and as words every entry must contain only below `2026-11-09`

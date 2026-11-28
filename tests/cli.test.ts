@@ -286,6 +286,7 @@ vi.mock("@seclai/sdk", () => {
       url: string;
       responseText: string | undefined;
       validationError: unknown;
+      headers?: Headers;
     }) {
       super(opts);
       this.name = "SeclaiAPIValidationError";
@@ -656,6 +657,8 @@ beforeEach(() => {
   mockState.instances.length = 0;
   mockState.lastCtorArgs = undefined;
   mockState.nextListSourcesError = undefined;
+  mockState.nextDownloadAgentRunAttachment = undefined;
+  mockState.nextDownloadAgentRunAttachmentError = undefined;
   mockState.nextRunError = undefined;
   mockState.modelListResponse = { models: [] };
   delete process.env.SECLAI_API_VERSION;
@@ -982,6 +985,27 @@ describe("seclai CLI", () => {
 
     expect(io.exitCode).not.toBe(0);
     expect(mockState.instances[0]?.downloadAgentRunAttachment ?? vi.fn()).not.toHaveBeenCalled();
+  });
+
+  test("a validation error prints the content-range header too", async () => {
+    const { runCli } = await importCli();
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIValidationError({
+      message: "Unprocessable",
+      statusCode: 422,
+      method: "GET",
+      url: "https://example.invalid/api/sources/",
+      responseText: undefined,
+      validationError: undefined,
+      headers: new Headers({ "content-range": "bytes */10" }),
+    });
+
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--api-key", "k", "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("status: 422");
+    expect(io.stderr).toContain("content-range: bytes */10");
   });
 
   test("an invalid byte range is answered with a range hint, not the API-key hint", async () => {

@@ -430,7 +430,7 @@ export function register(program: Command, rt: CliRuntime): void {
 
   runs
     .command("cancel")
-    .description("Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. A run started by another agent's call_agent step that is still waiting for it cancels the outermost calling run too.")
+    .description("Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent's call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result.")
     .argument("<runId>", "Run ID.")
     .action(async (runId: string) => {
       await run(rt, async () => {
