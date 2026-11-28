@@ -139,7 +139,11 @@ export function register(program: Command, rt: CliRuntime): void {
     )
     .option("--page <n>", "Page number.", parseNumber)
     .option("--limit <n>", "Page size.", parseNumber)
-    .option("--query <words>", "Words every matching entry must contain.", parseFilter)
+    .option(
+      "--query <text>",
+      "What the agent should do; entries are ranked by how well they match it. Below API version 2026-11-09, words every matching entry must contain.",
+      parseFilter,
+    )
     .option("--use-case <useCase>", "Only entries for this use case.", parseFilter)
     .action(async (opts) => {
       await run(rt, async () => {
@@ -371,7 +375,7 @@ export function register(program: Command, rt: CliRuntime): void {
     .argument("<agentId>", "Agent ID.")
     .option("--page <n>", "Page number.", parseNumber)
     .option("--limit <n>", "Page size.", parseNumber)
-    .option("--status <status>", "Filter by run status (e.g. queued, running, completed, failed, cancelled).")
+    .option("--status <status>", "Filter by run status (e.g. queued, processing, completed, failed, cancelled).")
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -426,7 +430,7 @@ export function register(program: Command, rt: CliRuntime): void {
 
   runs
     .command("cancel")
-    .description("Cancel a running agent run.")
+    .description("Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent's call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result.")
     .argument("<runId>", "Run ID.")
     .action(async (runId: string) => {
       await run(rt, async () => {
@@ -451,26 +455,46 @@ export function register(program: Command, rt: CliRuntime): void {
   runs
     .command("download-attachment")
     .description(
-      "Download a file attachment emitted by a step in an agent run. " +
-        "The attachmentId is the file id that run status (`agents runs get`) lists; " +
-        "the URL-safe-base64 storage_key from run output manifests / webhooks also works.",
+      "Download a file of an agent run, or one byte range of it. " +
+        "The attachmentId is the id of an entry in the run's or a step's attachments (`agents runs get`), " +
+        "or the URL-safe-base64 storage key that webhook and email links carry. " +
+        "Offsets are zero-based: --range-start alone reads to the end of the file, with --range-end (inclusive) " +
+        "it reads that span, and --range-suffix alone reads the last that many bytes. A range of an empty file " +
+        "returns the whole (empty) file; a range starting at or past the end of a non-empty file fails with " +
+        "status 416, and the error's content-range line (bytes */<size>) gives the file's size.",
     )
     .argument("<runId>", "Run ID.")
-    .argument("<attachmentId>", "Attachment ID: the file id from run status, or the storage_key.")
+    .argument("<attachmentId>", "Attachment ID: an attachments entry's id, or the storage key.")
     .option("--download-name <name>", "Filename hint for the download disposition.")
-    .option("--output <path>", "Write the attachment bytes to this file. If omitted, raw bytes are written to stdout.")
+    .option("--range-start <n>", "First byte to download (zero-based).", parseNumber)
+    .option("--range-end <n>", "Last byte to download, inclusive (with --range-start).", parseNumber)
+    .option("--range-suffix <n>", "Download the last N bytes of the file.", parseNumber)
+    .option(
+      "--output <path>",
+      "Write the attachment bytes to this file. If omitted, raw bytes are written to stdout. " +
+        "With a range, the summary printed also gives the response status (206 for a range of a non-empty file, 200 with the whole file when it is empty) " +
+        "and its content_range.",
+    )
     .action(async (runId: string, attachmentId: string, opts) => {
       await run(rt, async () => {
         if (opts.output === "") {
           throw new Error("--output was given an empty value. Pass a path, or omit the flag to write to stdout.");
         }
         const client = createClient(program.opts<GlobalOptions>());
-        const res = await client.downloadAgentRunAttachment(
-          runId,
-          attachmentId,
-          opts.downloadName ? { downloadName: opts.downloadName } : {},
+        const dlOpts: NonNullable<Parameters<typeof client.downloadAgentRunAttachment>[2]> = {};
+        if (opts.downloadName) dlOpts.downloadName = opts.downloadName;
+        if (opts.rangeStart !== undefined) dlOpts.rangeStart = opts.rangeStart;
+        if (opts.rangeEnd !== undefined) dlOpts.rangeEnd = opts.rangeEnd;
+        if (opts.rangeSuffix !== undefined) dlOpts.rangeSuffix = opts.rangeSuffix;
+        const ranged =
+          opts.rangeStart !== undefined || opts.rangeEnd !== undefined || opts.rangeSuffix !== undefined;
+        const res = await client.downloadAgentRunAttachment(runId, attachmentId, dlOpts);
+        await writeDownload(
+          rt,
+          res,
+          opts.output,
+          ranged ? { status: res.status, content_range: res.headers.get("content-range") } : undefined,
         );
-        await writeDownload(rt, res, opts.output);
       });
     });
 

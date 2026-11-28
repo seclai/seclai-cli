@@ -225,7 +225,7 @@ export function register(program: Command, rt: CliRuntime): void {
 
   inbound
     .command("cancel-queued")
-    .description("Fail all of the account's queued (over-quota) inbound-email runs at once.")
+    .description("Cancel all of the account's queued (over-quota) inbound-email runs at once. They end with status cancelled from API version 2026-11-08, and failed below it.")
     .action(async () => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());

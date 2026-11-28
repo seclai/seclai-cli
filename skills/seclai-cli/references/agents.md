@@ -98,9 +98,10 @@ seclai agents runs delete <runId>  # deprecated alias for `runs cancel`; the API
 seclai agents runs search --json '{"query":"..."}'
 seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N]
 
-# Download a file emitted by a run step. attachmentId is the file id that
-# `runs get` lists; the storage_key from manifests or webhooks also works.
-seclai agents runs download-attachment <runId> <attachmentId> [--download-name <name>] [--output <path>]
+# Download a file of a run, or one byte range of it (zero-based; --range-end is
+# inclusive). attachmentId is the id of an attachments entry that `runs get`
+# lists, or the storage key that webhook and email links carry.
+seclai agents runs download-attachment <runId> <attachmentId> [--download-name <name>] [--range-start N [--range-end N] | --range-suffix N] [--output <path>]
 ```
 
 Without `--output`, raw bytes go to stdout — redirect to a file rather than

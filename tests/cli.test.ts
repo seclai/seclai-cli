@@ -229,6 +229,8 @@ const mockState = vi.hoisted(() => {
     instances: [] as SeclaiMock[],
     lastCtorArgs: undefined as unknown,
     nextListSourcesError: undefined as unknown,
+    nextDownloadAgentRunAttachment: undefined as Response | undefined,
+    nextDownloadAgentRunAttachmentError: undefined as unknown,
     /** Thrown once by the next runStreamingAgentAndWait or runAgentAndPoll call. */
     nextRunError: undefined as unknown,
     modelListResponse: { models: [] } as unknown,
@@ -255,6 +257,7 @@ vi.mock("@seclai/sdk", () => {
     public readonly method: string;
     public readonly url: string;
     public readonly responseText: string | undefined;
+    public readonly headers: Headers;
 
     constructor(opts: {
       message: string;
@@ -262,6 +265,7 @@ vi.mock("@seclai/sdk", () => {
       method: string;
       url: string;
       responseText: string | undefined;
+      headers?: Headers;
     }) {
       super(opts.message);
       this.name = "SeclaiAPIStatusError";
@@ -269,6 +273,7 @@ vi.mock("@seclai/sdk", () => {
       this.method = opts.method;
       this.url = opts.url;
       this.responseText = opts.responseText;
+      this.headers = opts.headers ?? new Headers();
     }
   }
 
@@ -371,7 +376,16 @@ vi.mock("@seclai/sdk", () => {
     getAgentAttachmentReferences = vi.fn(async () => ({ requires_uploads: false }));
     // A real Response exposes both `.body` (a web ReadableStream — exercises the
     // streaming --output path) and `.arrayBuffer()` (the stdout / fallback path).
-    downloadAgentRunAttachment = vi.fn(async () => new Response("file-bytes"));
+    downloadAgentRunAttachment = vi.fn(async () => {
+      if (mockState.nextDownloadAgentRunAttachmentError) {
+        const err = mockState.nextDownloadAgentRunAttachmentError;
+        mockState.nextDownloadAgentRunAttachmentError = undefined;
+        throw err;
+      }
+      const res = mockState.nextDownloadAgentRunAttachment ?? new Response("file-bytes");
+      mockState.nextDownloadAgentRunAttachment = undefined;
+      return res;
+    });
     generateAgentSteps = vi.fn(async () => ({ ok: true }));
     generateStepConfig = vi.fn(async () => ({ ok: true }));
     getAgentAiConversationHistory = vi.fn(async () => ({ ok: true }));
@@ -642,6 +656,8 @@ beforeEach(() => {
   mockState.instances.length = 0;
   mockState.lastCtorArgs = undefined;
   mockState.nextListSourcesError = undefined;
+  mockState.nextDownloadAgentRunAttachment = undefined;
+  mockState.nextDownloadAgentRunAttachmentError = undefined;
   mockState.nextRunError = undefined;
   mockState.modelListResponse = { models: [] };
   delete process.env.SECLAI_API_VERSION;
@@ -916,6 +932,100 @@ describe("seclai CLI", () => {
     const client = mockState.instances[0];
     expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", {});
     expect(io.stdoutBytes.toString("utf8")).toBe("file-bytes");
+  });
+
+  test("agents runs download-attachment passes the range flags and reports status and content_range", async () => {
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "part.bin");
+    mockState.nextDownloadAgentRunAttachment = new Response("abc", {
+      status: 206,
+      headers: { "content-range": "bytes 0-2/10" },
+    });
+
+    await runCli(
+      [
+        "node", "seclai", "--api-key", "k", "agents", "runs", "download-attachment", "run_1", "att_1",
+        "--range-start", "0", "--range-end", "2", "--output", outPath,
+      ],
+      io.rt
+    );
+
+    expect(io.exitCode).toBe(0);
+    const client = mockState.instances[0];
+    expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", { rangeStart: 0, rangeEnd: 2 });
+    expect(JSON.parse(io.stdout)).toEqual({ saved: outPath, bytes: 3, status: 206, content_range: "bytes 0-2/10" });
+    await rm(tmpDir, { recursive: true, force: true });
+  });
+
+  test("agents runs download-attachment passes --range-suffix alone", async () => {
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+
+    await runCli(
+      ["node", "seclai", "--api-key", "k", "agents", "runs", "download-attachment", "run_1", "att_1", "--range-suffix", "100"],
+      io.rt
+    );
+
+    expect(io.exitCode).toBe(0);
+    const client = mockState.instances[0];
+    expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", { rangeSuffix: 100 });
+  });
+
+  test("agents runs download-attachment refuses a range offset that is not a whole number", async () => {
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+
+    await runCli(
+      ["node", "seclai", "--api-key", "k", "agents", "runs", "download-attachment", "run_1", "att_1", "--range-start", "-1"],
+      io.rt
+    );
+
+    expect(io.exitCode).not.toBe(0);
+    expect(mockState.instances[0]?.downloadAgentRunAttachment ?? vi.fn()).not.toHaveBeenCalled();
+  });
+
+  test("an invalid byte range is answered with a range hint, not the API-key hint", async () => {
+    const { runCli } = await importCli();
+    const sdk = await import("@seclai/sdk");
+    mockState.nextDownloadAgentRunAttachmentError = new (sdk as any).SeclaiConfigurationError(
+      "Invalid byte range: rangeEnd requires rangeStart.",
+    );
+
+    const io = makeRuntime();
+    await runCli(
+      ["node", "seclai", "--api-key", "k", "agents", "runs", "download-attachment", "run_1", "att_1", "--range-end", "5"],
+      io.rt
+    );
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("Invalid byte range");
+    expect(io.stderr).toContain(
+      "hint: --range-end needs --range-start and must not be less than it; --range-suffix goes alone and must be at least 1; " +
+        `no value may exceed ${Number.MAX_SAFE_INTEGER}.\n`,
+    );
+    expect(io.stderr).not.toContain("SECLAI_API_KEY");
+  });
+
+  test("an API status error prints the content-range header a 416 carries", async () => {
+    const { runCli } = await importCli();
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIStatusError({
+      message: "Range Not Satisfiable",
+      statusCode: 416,
+      method: "GET",
+      url: "https://example.invalid/api/v2/agent-runs/r/attachments/a",
+      responseText: undefined,
+      headers: new Headers({ "content-range": "bytes */4096" }),
+    });
+
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--api-key", "k", "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("status: 416");
+    expect(io.stderr).toContain("content-range: bytes */4096");
   });
 
   test("sources upload reads file and passes bytes", async () => {

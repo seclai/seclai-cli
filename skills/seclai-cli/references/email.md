@@ -43,7 +43,7 @@ automatically.
 ```bash
 seclai email inbound status          # quota usage, pause state, queued run counts
 seclai email inbound rejections [--agent-id <id>] [--limit N]
-seclai email inbound cancel-queued   # fail every over-quota parked run at once
+seclai email inbound cancel-queued   # cancel every over-quota parked run at once
 seclai email inbound resume          # lift the account-wide pause
 ```
 

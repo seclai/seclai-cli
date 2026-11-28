@@ -36,7 +36,14 @@ export const API_VERSION_NOTES: Record<string, string> = {
   "2026-11-02":
     "`agents def update`, and `agents update` when it sets sampling_config, refuse a definition or sampling rule that references a metadata key no trigger declares, with a 400 and a 422 respectively, where older versions declare the key as optional. Declare it first with `agents triggers metadata-keys set`.",
   "2026-11-04":
-    "`evals results create` rejects retry_triggered true, `agents update` rejects evaluation_mode eval_and_retry, and `evals criteria create` and `evals criteria update` reject a step_id that does not name a display_result or streaming_result step, each with a 400.",
+    "`evals results create` rejects retry_triggered true, `agents update` rejects evaluation_mode eval_and_retry, and `evals criteria create` and `evals criteria update` reject a step_id that does not name the step carrying run_result, each with a 400.",
+  "2026-11-08":
+    "A run cancelled with `agents runs cancel` or `email inbound cancel-queued` ends with status cancelled instead of failed.",
+  "2026-11-09":
+    "`agents examples list` reads --query as a description of what the agent should do and ranks entries by how well they match it, best first, where older versions return only entries containing every word.",
+  "2026-11-14":
+    "`agents run` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause.",
+  "2026-11-19": "`alerts configs create` accepts the agent alert type step_failure_continued.",
 };
 
 /** The versions and their notes as a help block, oldest first. */

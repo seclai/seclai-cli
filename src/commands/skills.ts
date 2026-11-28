@@ -123,7 +123,11 @@ Each version includes the changes of the ones before it:
 | \`2026-10-21\` | An evaluation result whose evaluator returned no verdict (\`status\` \`error\`) is left out of the failed counts, rates and average scores, and \`evals test-draft\` returns its \`score\` and \`passed\` as \`null\` instead of 0.5 and \`false\` |
 | \`2026-10-28\` | An \`if_else\` or \`switch\` step's \`output\` is the result of the arm it took instead of a \`{"branch": ...}\` marker naming the arm. Read the arm from the step's \`decision\`, which is set on every version |
 | \`2026-11-02\` | \`agents def update\`, and \`agents update\` when it sets \`sampling_config\`, refuse a definition or sampling rule that references a metadata key no trigger declares, with a 400 and a 422 respectively, where older versions declare the key as optional. Declare it first with \`agents triggers metadata-keys set\` |
-| \`2026-11-04\` | \`evals results create\` rejects \`retry_triggered: true\`, \`agents update\` rejects \`evaluation_mode\` \`eval_and_retry\`, and \`evals criteria create\` and \`evals criteria update\` reject a \`step_id\` that does not name a \`display_result\` or \`streaming_result\` step, each with a 400 |
+| \`2026-11-04\` | \`evals results create\` rejects \`retry_triggered: true\`, \`agents update\` rejects \`evaluation_mode\` \`eval_and_retry\`, and \`evals criteria create\` and \`evals criteria update\` reject a \`step_id\` that does not name the step carrying \`run_result\`, each with a 400 |
+| \`2026-11-08\` | A run cancelled with \`agents runs cancel\` or \`email inbound cancel-queued\` ends with status \`cancelled\` instead of \`failed\` |
+| \`2026-11-09\` | \`agents examples list\` reads \`--query\` as a description of what the agent should do and ranks entries by how well they match it, best first, where older versions return only entries containing every word |
+| \`2026-11-14\` | \`agents run\` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause |
+| \`2026-11-19\` | \`alerts configs create\` accepts the agent alert type \`step_failure_continued\` |
 
 To find a run's files, read \`.attachments\` rather than parsing \`.output\`: it is
 present on every version, and \`.output\` stops being JSON at \`2026-09-30\`.
@@ -263,9 +267,10 @@ seclai agents runs delete <runId>  # deprecated alias for \`runs cancel\`; the A
 seclai agents runs search --json '{"query":"..."}'
 seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N]
 
-# Download a file emitted by a run step. attachmentId is the file id that
-# \`runs get\` lists; the storage_key from manifests or webhooks also works.
-seclai agents runs download-attachment <runId> <attachmentId> [--download-name <name>] [--output <path>]
+# Download a file of a run, or one byte range of it (zero-based; --range-end is
+# inclusive). attachmentId is the id of an attachments entry that \`runs get\`
+# lists, or the storage key that webhook and email links carry.
+seclai agents runs download-attachment <runId> <attachmentId> [--download-name <name>] [--range-start N [--range-end N] | --range-suffix N] [--output <path>]
 \`\`\`
 
 Without \`--output\`, raw bytes go to stdout — redirect to a file rather than
@@ -524,7 +529,7 @@ automatically.
 \`\`\`bash
 seclai email inbound status          # quota usage, pause state, queued run counts
 seclai email inbound rejections [--agent-id <id>] [--limit N]
-seclai email inbound cancel-queued   # fail every over-quota parked run at once
+seclai email inbound cancel-queued   # cancel every over-quota parked run at once
 seclai email inbound resume          # lift the account-wide pause
 \`\`\`
 
@@ -1093,8 +1098,8 @@ seclai agents input-status <agentId> <uploadId>
 
 ## Download an attachment emitted by a run
 \`\`\`bash
-# attachmentId is the file id that \`agents runs get\` lists; the storage_key
-# from run output manifests / webhooks also works.
+# attachmentId is the id of an attachments entry that \`agents runs get\` lists,
+# or the storage key that webhook and email links carry.
 seclai agents runs download-attachment <runId> <attachmentId> --output ./out.pdf
 \`\`\`
 

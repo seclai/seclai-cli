@@ -37,8 +37,8 @@ seclai agents input-status <agentId> <uploadId>
 
 ## Download an attachment emitted by a run
 ```bash
-# attachmentId is the file id that `agents runs get` lists; the storage_key
-# from run output manifests / webhooks also works.
+# attachmentId is the id of an attachments entry that `agents runs get` lists,
+# or the storage key that webhook and email links carry.
 seclai agents runs download-attachment <runId> <attachmentId> --output ./out.pdf
 ```
 
