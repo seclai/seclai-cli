@@ -248,8 +248,6 @@ export function printError(rt: CliRuntime, err: unknown): void {
     rt.writeErr(`status: ${err.statusCode}\n`);
     rt.writeErr(`url: ${err.url}\n`);
     if (err.responseText) rt.writeErr(`response: ${err.responseText}\n`);
-    const contentRange = err.headers?.get("content-range");
-    if (contentRange) rt.writeErr(`content-range: ${contentRange}\n`);
     if (err.validationError) printJson(rt, { validationError: err.validationError });
     return;
   }
@@ -278,7 +276,7 @@ export function printError(rt: CliRuntime, err: unknown): void {
     } else if (/byte range/i.test(err.message)) {
       rt.writeErr(
         `hint: --range-end needs --range-start and must not be less than it; --range-suffix goes alone and must be at least 1; ` +
-          `no offset may exceed ${Number.MAX_SAFE_INTEGER}.\n`,
+          `no value may exceed ${Number.MAX_SAFE_INTEGER}.\n`,
       );
     } else {
       rt.writeErr(`hint: Set the SECLAI_API_KEY environment variable or pass --api-key.\n`);

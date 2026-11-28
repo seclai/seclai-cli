@@ -14,7 +14,7 @@
 ### Added
 
 - Add `--range-start`, `--range-end` and `--range-suffix` to `agents runs download-attachment`, to download one byte range of a file: `--range-start` alone reads to the end, with `--range-end` (inclusive) it reads that span, and `--range-suffix` alone reads the last that many bytes. With `--output`, the summary printed also gives the response `status`, 206 for a range or 200 for the whole file of an empty one, and its `content_range`. A range starting at or past the end of a non-empty file fails with HTTP status 416 and exit code 1
-- Print the `content-range` header after an API error that carries one, such as a 416 from a ranged download, whose `bytes */<size>` gives the file's size
+- Print the `content-range` header after an API error other than a 422 that carries one, such as a 416 from a ranged download, whose `bytes */<size>` gives the file's size
 - Accept `2026-11-08`, `2026-11-09`, `2026-11-14` and `2026-11-19` for `--api-version`, `SECLAI_API_VERSION` and `api-version set`. `api-version --help` and the README list what each version changes: `agents runs cancel` and `email inbound cancel-queued` end runs `cancelled` instead of `failed`; `agents examples list` ranks entries by how well they match `--query`; `agents run` is refused with a 409 for an agent whose definition fails to validate; and `alerts configs create` accepts the alert type `step_failure_continued`
 
 ## [1.9.0] - 2026-11-06
