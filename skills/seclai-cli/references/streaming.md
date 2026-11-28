@@ -15,7 +15,8 @@ seclai agents run <agentId> --json '{"input":"Hello"}' --stream --throw-on-incom
 `--throw-on-incomplete` exits with an error instead of printing a run that has
 not finished, when the stream ends before the run is done or the server answers
 with plain JSON for an unfinished run. A broken stream exits with an error
-either way, unless its `done` event had already arrived.
+either way, unless its `done` event, or with `--return-on-result` its `result`
+event, had already arrived.
 
 When `--stream` or `--poll` gives up, for example on `--timeout-ms` or with
 `--throw-on-incomplete`, the command exits 1 and prints nothing on stdout. The

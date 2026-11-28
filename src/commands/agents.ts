@@ -331,7 +331,12 @@ export function register(program: Command, rt: CliRuntime): void {
     )
     .option("--poll", "Poll until completion instead of streaming.")
     .option("--poll-interval-ms <n>", "Poll interval in ms (with --poll).", parseNumber)
-    .option("--timeout-ms <n>", "Client-side timeout in ms.", parseNumber)
+    .option(
+      "--timeout-ms <n>",
+      "Client-side timeout in ms. With --poll, no poll is sent at or after it, so a value no greater than " +
+        "--poll-interval-ms (default 2000) exits with an error without polling.",
+      parseNumber,
+    )
     .option("--include-step-outputs", "Include step outputs (with --poll).")
     .option(
       "--return-on-result",
@@ -342,7 +347,8 @@ export function register(program: Command, rt: CliRuntime): void {
       "--throw-on-incomplete",
       "Exit with an error instead of printing a run that has not finished, when the stream ends before the run " +
         "is done or the server answers with plain JSON for an unfinished run (with --stream). A broken stream " +
-        "exits with an error either way, unless its done event had already arrived.",
+        "exits with an error either way, unless its done event, or with --return-on-result its result event, had " +
+        "already arrived.",
     )
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
