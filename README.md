@@ -130,6 +130,29 @@ Tokens are cached in `~/.seclai/sso/cache/` and auto-refreshed when expired.
 | `--compact` | Output compact (single-line) JSON |
 | `-V, --version` | Print version |
 
+### Downloads
+
+`sources exports download`, `agents runs download-attachment` and
+`contents attachments download` all behave the same way:
+
+- Without `--output`, or with `--output -`, the file's exact bytes go to stdout as they arrive, and
+  nothing else is printed. A transfer that fails partway has already written
+  what it received; the error goes to stderr and the exit code is 1.
+- With `--output <path>`, the bytes are written to `<path>` as they arrive,
+  and `{"saved": "<path>", "bytes": N}` is printed, `N` being the bytes
+  written (use `./-` for a file named `-`). A transfer that fails
+  can leave a partial file at `<path>`; the error goes to stderr and the exit
+  code is 1.
+- Neither way holds the file in memory.
+
+### Blank values
+
+A positional `<…Id>` and a filter such as `--status` or `--agent-id` refuse an
+empty or whitespace-only value. A shell expanding an unset variable passes
+`""`: an empty ID would fetch the whole list (`agents get ""` requests
+`GET /agents/`), and an empty filter would widen the results. Guard the flag
+rather than the value: `seclai alerts list ${STATUS:+--status "$STATUS"}`.
+
 ---
 
 ## API Versions
@@ -278,7 +301,7 @@ seclai agents run <agentId> --json '{"input":"Hi"}' --stream --timeout-ms 60000
 
 # NDJSON event stream (outputs every SSE event as a JSON line)
 seclai agents run <agentId> --json '{"input":"Hi"}' --events
-seclai agents run <agentId> --json '{"input":"Hi"}' --events --event-filter status
+seclai agents run <agentId> --json '{"input":"Hi"}' --events --event-filter init,done
 seclai agents run <agentId> --json '{"input":"Hi"}' --events --output data
 seclai agents run <agentId> --json '{"input":"Hi","include_reasoning":true}' --events   # adds stream_reasoning events
 
@@ -291,7 +314,9 @@ seclai agents run <agentId> --json '{"input":"Hi"}' --stream --return-on-result
 
 # Exit with an error instead of printing a run that has not finished, when the
 # stream ends before the run is done or the server answers with plain JSON for
-# an unfinished run (a broken stream exits with an error either way)
+# an unfinished run (a broken stream exits with an error either way, unless
+# its done event, or with --return-on-result its result event, had already
+# arrived)
 seclai agents run <agentId> --json '{"input":"Hi"}' --stream --throw-on-incomplete
 ```
 
@@ -421,7 +446,7 @@ seclai sources exports create <sourceId>
 seclai sources exports get <sourceId> <exportId>
 seclai sources exports cancel <sourceId> <exportId>
 seclai sources exports delete <sourceId> <exportId>
-seclai sources exports download <sourceId> <exportId>
+seclai sources exports download <sourceId> <exportId> [--output <path>]
 seclai sources exports estimate <sourceId>
 ```
 
@@ -655,7 +680,9 @@ seclai models recommendations <modelId> [--require-tool-use] [--require-structur
 #### Model Playground Experiments
 
 ```bash
-seclai models experiments list [--days N] [--start-date <date>] [--end-date <date>] [--limit N] [--offset N]
+# --start-date and --end-date (YYYY-MM-DD) go together and replace --days;
+# a lone date, or both dates with --days, is refused because the API ignores it.
+seclai models experiments list [--days N | --start-date <date> --end-date <date>] [--limit N] [--offset N]
 seclai models experiments create --json '{"model_ids":["gpt-4o"],"prompt":"Compare responses"}'
 seclai models experiments get <experimentId>
 seclai models experiments cancel <experimentId>

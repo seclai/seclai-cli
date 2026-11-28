@@ -70,7 +70,7 @@ seclai sources exports create <sourceId> --json '{"format":"jsonl"}'
 seclai sources exports get <sourceId> <exportId>
 seclai sources exports cancel <sourceId> <exportId>
 seclai sources exports delete <sourceId> <exportId>
-seclai sources exports download <sourceId> <exportId>
+seclai sources exports download <sourceId> <exportId> [--output <path>]
 seclai sources exports estimate <sourceId> --json '{"format":"jsonl"}'
 ```
 

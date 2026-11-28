@@ -1,6 +1,9 @@
 import { describe, expect, test, vi, beforeEach, afterAll } from "vitest";
 import { PassThrough } from "node:stream";
-import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, readFile, lstat, chmod, symlink } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import type { Command } from "commander";
 import os from "node:os";
 import path from "node:path";
 
@@ -40,6 +43,8 @@ type SeclaiMock = {
   cancelAgentRun: ReturnType<typeof vi.fn>;
   searchAgentRuns: ReturnType<typeof vi.fn>;
   getAgentDefinition: ReturnType<typeof vi.fn>;
+  exportAgent: ReturnType<typeof vi.fn>;
+  previewImportAgent: ReturnType<typeof vi.fn>;
   updateAgentDefinition: ReturnType<typeof vi.fn>;
   uploadAgentInput: ReturnType<typeof vi.fn>;
   getAgentInputUploadStatus: ReturnType<typeof vi.fn>;
@@ -231,6 +236,10 @@ const mockState = vi.hoisted(() => {
     nextListSourcesError: undefined as unknown,
     nextDownloadAgentRunAttachment: undefined as Response | undefined,
     nextDownloadAgentRunAttachmentError: undefined as unknown,
+    /** Returned once by the next download call of any of the three download methods. */
+    nextDownload: undefined as Response | undefined,
+    /** Yielded by the next runStreamingAgent call, in place of its default event. */
+    nextEvents: undefined as unknown[] | undefined,
     /** Thrown once by the next runStreamingAgentAndWait or runAgentAndPoll call. */
     nextRunError: undefined as unknown,
     modelListResponse: { models: [] } as unknown,
@@ -304,6 +313,12 @@ vi.mock("@seclai/sdk", () => {
     }
   }
 
+  const takeDownload = (fallback: () => Response): Response => {
+    const res = mockState.nextDownload ?? fallback();
+    mockState.nextDownload = undefined;
+    return res;
+  };
+
   const takeRunError = (): undefined => {
     const err = mockState.nextRunError;
     if (err === undefined) return undefined;
@@ -327,7 +342,7 @@ vi.mock("@seclai/sdk", () => {
     }
 
     // sources
-    listSources = vi.fn<[any?], Promise<any>>(async (_opts?: any) => {
+    listSources = vi.fn(async (_opts?: any): Promise<any> => {
       if (mockState.nextListSourcesError) {
         const err = mockState.nextListSourcesError;
         mockState.nextListSourcesError = undefined;
@@ -345,7 +360,7 @@ vi.mock("@seclai/sdk", () => {
     createSourceExport = vi.fn(async () => ({ ok: true }));
     getSourceExport = vi.fn(async () => ({ ok: true }));
     cancelSourceExport = vi.fn(async () => ({ ok: true }));
-    downloadSourceExport = vi.fn(async () => ({ text: async () => "exported" }));
+    downloadSourceExport = vi.fn(async () => takeDownload(() => new Response("exported")));
     estimateSourceExport = vi.fn(async () => ({ ok: true }));
     deleteSourceExport = vi.fn(async () => undefined);
     getSourceEmbeddingMigration = vi.fn(async () => ({ ok: true }));
@@ -360,7 +375,11 @@ vi.mock("@seclai/sdk", () => {
     deleteAgent = vi.fn(async () => undefined);
     runAgent = vi.fn(async () => ({ ok: true }));
     runStreamingAgentAndWait = vi.fn(async () => takeRunError() ?? { ok: true });
-    runStreamingAgent = vi.fn(async function* () { yield { type: "status", data: "done" }; });
+    runStreamingAgent = vi.fn(async function* () {
+      const events = mockState.nextEvents ?? [{ type: "status", data: "done" }];
+      mockState.nextEvents = undefined;
+      yield* events;
+    });
     runAgentAndPoll = vi.fn(async () => takeRunError() ?? { ok: true });
     listAgentRuns = vi.fn(async () => ({ ok: true }));
     getAgentRun = vi.fn(async () => ({ ok: true }));
@@ -382,7 +401,7 @@ vi.mock("@seclai/sdk", () => {
         mockState.nextDownloadAgentRunAttachmentError = undefined;
         throw err;
       }
-      const res = mockState.nextDownloadAgentRunAttachment ?? new Response("file-bytes");
+      const res = mockState.nextDownloadAgentRunAttachment ?? takeDownload(() => new Response("file-bytes"));
       mockState.nextDownloadAgentRunAttachment = undefined;
       return res;
     });
@@ -411,7 +430,7 @@ vi.mock("@seclai/sdk", () => {
     listContentAttachments = vi.fn(async () => ({ data: [], pagination: {} }));
     getContentAttachment = vi.fn(async () => ({ id: "att_1" }));
     listContentAttachmentEmbeddings = vi.fn(async () => ({ data: [], pagination: {} }));
-    downloadContentAttachment = vi.fn(async () => new Response("attachment-bytes"));
+    downloadContentAttachment = vi.fn(async () => takeDownload(() => new Response("attachment-bytes")));
 
     // kb
     listKnowledgeBases = vi.fn(async () => ({ data: [] }));
@@ -606,6 +625,20 @@ vi.mock("@seclai/sdk", () => {
   };
 });
 
+/** The client the first invocation in this test built; fails the test if none was. */
+function firstClient(): SeclaiMock {
+  const client = mockState.instances[0];
+  if (client === undefined) throw new Error("the command built no client");
+  return client;
+}
+
+/** The client the latest invocation built; fails the test if none was. */
+function newestClient(): SeclaiMock {
+  const client = mockState.instances[mockState.instances.length - 1];
+  if (client === undefined) throw new Error("the command built no client");
+  return client;
+}
+
 async function importCli() {
   // Import after mocks are set up
   return await import("../src/cli");
@@ -624,9 +657,15 @@ function makeRuntime() {
   return {
     rt: {
       stdin,
-      writeOut: (t: string) => stdoutChunks.push(t),
-      writeOutBytes: (b: Uint8Array) => stdoutBytes.push(b),
-      writeErr: (t: string) => stderrChunks.push(t),
+      writeOut: (t: string) => {
+        stdoutChunks.push(t);
+      },
+      writeOutBytes: (b: Uint8Array) => {
+        stdoutBytes.push(b);
+      },
+      writeErr: (t: string) => {
+        stderrChunks.push(t);
+      },
       setExitCode: (c: number) => {
         exitCode = c;
       },
@@ -658,6 +697,8 @@ beforeEach(() => {
   mockState.nextListSourcesError = undefined;
   mockState.nextDownloadAgentRunAttachment = undefined;
   mockState.nextDownloadAgentRunAttachmentError = undefined;
+  mockState.nextDownload = undefined;
+  mockState.nextEvents = undefined;
   mockState.nextRunError = undefined;
   mockState.modelListResponse = { models: [] };
   delete process.env.SECLAI_API_VERSION;
@@ -719,7 +760,7 @@ describe("seclai CLI", () => {
 
     expect(io.exitCode).toBe(0);
     expect(mockState.instances).toHaveLength(1);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listSources).toHaveBeenCalledWith({
       page: 2,
       limit: 10,
@@ -737,7 +778,7 @@ describe("seclai CLI", () => {
 
     expect(io.exitCode).toBe(0);
     expect(mockState.instances).toHaveLength(1);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listSources).toHaveBeenCalled();
   });
 
@@ -760,7 +801,7 @@ describe("seclai CLI", () => {
       io.rt
     );
 
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.runAgent).toHaveBeenCalledWith(
       "6b9e2a1c-4d5f-4a7b-9c0d-1e2f3a4b5c6d",
       { query: "hello" }
@@ -790,7 +831,7 @@ describe("seclai CLI", () => {
       io.rt
     );
 
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.runAgent).toHaveBeenCalledWith(
       "6b9e2a1c-4d5f-4a7b-9c0d-1e2f3a4b5c6d",
       { input: "hi" }
@@ -819,7 +860,7 @@ describe("seclai CLI", () => {
       io.rt
     );
 
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.runStreamingAgentAndWait).toHaveBeenCalledWith(
       "6b9e2a1c-4d5f-4a7b-9c0d-1e2f3a4b5c6d",
       { input: "hello", metadata: {} },
@@ -834,7 +875,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "runs", "get", "run_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getAgentRun).toHaveBeenCalledWith("run_1", undefined);
   });
 
@@ -848,7 +889,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getAgentRun).toHaveBeenCalledWith("run_1", { includeStepOutputs: true });
   });
 
@@ -859,7 +900,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "runs", "delete", "run_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     // The endpoint behind the old deleteAgentRun was always the cancel endpoint.
     expect(client.cancelAgentRun).toHaveBeenCalledWith("run_1");
     expect(client.deleteAgentRun).not.toHaveBeenCalled();
@@ -880,7 +921,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getAgentAttachmentReferences).toHaveBeenCalledWith("agent_1");
   });
 
@@ -911,7 +952,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", {
       downloadName: "report.pdf",
     });
@@ -929,7 +970,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", {});
     expect(io.stdoutBytes.toString("utf8")).toBe("file-bytes");
   });
@@ -953,7 +994,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", { rangeStart: 0, rangeEnd: 2 });
     expect(JSON.parse(io.stdout)).toEqual({ saved: outPath, bytes: 3, status: 206, content_range: "bytes 0-2/10" });
     await rm(tmpDir, { recursive: true, force: true });
@@ -969,7 +1010,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.downloadAgentRunAttachment).toHaveBeenCalledWith("run_1", "att_1", { rangeSuffix: 100 });
   });
 
@@ -1059,9 +1100,9 @@ describe("seclai CLI", () => {
       io.rt
     );
 
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.uploadFileToSource).toHaveBeenCalled();
-    const [id, opts] = client.uploadFileToSource.mock.calls[0];
+    const [id, opts] = client.uploadFileToSource.mock.calls[0] ?? [];
     expect(id).toBe("2b1f0f3a-1d2c-4b5a-8e9f-0a1b2c3d4e5f");
     expect(opts.title).toBe("Notes");
     expect(opts.metadata).toEqual({ category: "docs", author: "Ada" });
@@ -1101,9 +1142,9 @@ describe("seclai CLI", () => {
       io.rt
     );
 
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.uploadFileToContent).toHaveBeenCalled();
-    const [id, opts] = client.uploadFileToContent.mock.calls[0];
+    const [id, opts] = client.uploadFileToContent.mock.calls[0] ?? [];
     expect(id).toBe("sc_cv_123");
     expect(opts.metadata).toEqual({ revision: 2 });
     expect(opts.fileName).toBe("updated.pdf");
@@ -1134,8 +1175,8 @@ describe("seclai CLI", () => {
     });
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
-    const [id, opts] = client.uploadAgentInput.mock.calls[0];
+    const client = firstClient();
+    const [id, opts] = client.uploadAgentInput.mock.calls[0] ?? [];
     expect(id).toBe("agent_1");
     expect(opts.fileName).toBe("photo.jpg");
     // The type comes from the name's extension, in the SDK or on the server.
@@ -1157,8 +1198,8 @@ describe("seclai CLI", () => {
       );
     });
 
-    const client = mockState.instances[0];
-    const [, opts] = client.uploadAgentInput.mock.calls[0];
+    const client = firstClient();
+    const [, opts] = client.uploadAgentInput.mock.calls[0] ?? [];
     expect(opts.fileName).toBe("custom.png");
     expect(opts.mimeType).toBe("image/webp");
   });
@@ -1175,7 +1216,7 @@ describe("seclai CLI", () => {
     });
 
     expect(io.exitCode).toBe(0);
-    const [, opts] = mockState.instances[0][method].mock.calls[0];
+    const [, opts] = firstClient()[method].mock.calls[0] ?? [];
     expect(opts.fileName).toBe(name);
     expect(opts).not.toHaveProperty("mimeType");
   });
@@ -1195,7 +1236,7 @@ describe("seclai CLI", () => {
     });
 
     expect(io.exitCode).toBe(0);
-    const [, opts] = mockState.instances[0].uploadAgentInput.mock.calls[0];
+    const [, opts] = firstClient().uploadAgentInput.mock.calls[0] ?? [];
     expect(opts.fileName).toBe("shot.png");
     expect(opts.mimeType).toBe("image/png");
   });
@@ -1212,7 +1253,7 @@ describe("seclai CLI", () => {
     });
 
     expect(io.exitCode).toBe(0);
-    const [, opts] = mockState.instances[0].uploadFileToSource.mock.calls[0];
+    const [, opts] = firstClient().uploadFileToSource.mock.calls[0] ?? [];
     expect(opts.mimeType).toBe("text/plain; charset=utf-8");
   });
 
@@ -1301,7 +1342,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "list", "--page", "1", "--limit", "5"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listAgents).toHaveBeenCalledWith({ page: 1, limit: 5 });
   });
 
@@ -1315,7 +1356,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.createAgent).toHaveBeenCalledWith({ name: "Test" });
   });
 
@@ -1326,7 +1367,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "get", "agent_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getAgent).toHaveBeenCalledWith("agent_1");
   });
 
@@ -1337,7 +1378,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "delete", "agent_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.deleteAgent).toHaveBeenCalledWith("agent_1");
   });
 
@@ -1348,7 +1389,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "runs", "cancel", "run_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.cancelAgentRun).toHaveBeenCalledWith("run_1");
   });
 
@@ -1359,7 +1400,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "def", "get", "agent_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getAgentDefinition).toHaveBeenCalledWith("agent_1");
   });
 
@@ -1370,7 +1411,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "export", "agent_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.exportAgent).toHaveBeenCalledWith("agent_1", true);
   });
 
@@ -1381,7 +1422,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "agents", "export", "agent_1", "--no-download"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.exportAgent).toHaveBeenCalledWith("agent_1", false);
   });
 
@@ -1396,7 +1437,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.previewImportAgent).toHaveBeenCalledWith(body);
   });
 
@@ -1410,7 +1451,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.runStreamingAgent).toHaveBeenCalled();
     expect(io.stdout).toContain("status");
   });
@@ -1425,7 +1466,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.runAgentAndPoll).toHaveBeenCalledWith("a1", { input: "hi" }, { pollIntervalMs: 500 });
   });
 
@@ -1436,7 +1477,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "kb", "list"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listKnowledgeBases).toHaveBeenCalledWith({});
   });
 
@@ -1450,7 +1491,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.createKnowledgeBase).toHaveBeenCalledWith({ name: "MyKB" });
   });
 
@@ -1461,7 +1502,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "memory", "list"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listMemoryBanks).toHaveBeenCalled();
   });
 
@@ -1472,8 +1513,8 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "memory", "stats", "mb_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
-    expect(client.getMemoryBankStats).toHaveBeenCalledWith("mb_1");
+    const client = firstClient();
+    expect(client.getMemoryBankStats).toHaveBeenCalledWith("mb_1", {});
   });
 
   test("memory compact calls compactMemoryBank", async () => {
@@ -1483,7 +1524,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "memory", "compact", "mb_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.compactMemoryBank).toHaveBeenCalledWith("mb_1");
   });
 
@@ -1494,7 +1535,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "evals", "criteria", "list", "agent_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listEvaluationCriteria).toHaveBeenCalledWith("agent_1", {});
   });
 
@@ -1505,7 +1546,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "solutions", "list"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listSolutions).toHaveBeenCalled();
   });
 
@@ -1519,7 +1560,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.linkAgentsToSolution).toHaveBeenCalledWith("sol_1", { ids: ["a1"] });
   });
 
@@ -1530,7 +1571,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "governance", "ai", "list"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listGovernanceAiConversations).toHaveBeenCalled();
   });
 
@@ -1541,7 +1582,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "alerts", "list", "--status", "open"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listAlerts).toHaveBeenCalledWith({ status: "open" });
   });
 
@@ -1572,7 +1613,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.createAlertConfig).toHaveBeenCalledWith({ name: "My Config" });
   });
 
@@ -1583,7 +1624,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "alerts", "list"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listModelAlerts).toHaveBeenCalled();
   });
 
@@ -1594,8 +1635,8 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "recommendations", "model_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
-    expect(client.getModelRecommendations).toHaveBeenCalledWith("model_1");
+    const client = firstClient();
+    expect(client.getModelRecommendations).toHaveBeenCalledWith("model_1", {});
   });
 
   test("models list calls listModels", async () => {
@@ -1605,7 +1646,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "list", "--provider", "openai"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listModels).toHaveBeenCalledWith({ provider: "openai" });
   });
 
@@ -1616,7 +1657,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "get", "gpt-4o"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getModel).toHaveBeenCalledWith("gpt-4o");
   });
 
@@ -1627,7 +1668,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "experiments", "list", "--days", "7"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listExperiments).toHaveBeenCalledWith({ days: 7 });
   });
 
@@ -1638,7 +1679,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "experiments", "create", "--json", '{"model_ids":["gpt-4o"],"prompt":"Hello"}'], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.createExperiment).toHaveBeenCalledWith({ model_ids: ["gpt-4o"], prompt: "Hello" });
   });
 
@@ -1649,7 +1690,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "experiments", "get", "exp_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.getExperiment).toHaveBeenCalledWith("exp_1");
   });
 
@@ -1660,7 +1701,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "experiments", "cancel", "exp_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.cancelExperiment).toHaveBeenCalledWith("exp_1");
   });
 
@@ -1671,7 +1712,7 @@ describe("seclai CLI", () => {
     await runCli(["node", "seclai", "--api-key", "k", "models", "experiments", "delete", "exp_1"], io.rt);
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.deleteExperiment).toHaveBeenCalledWith("exp_1");
   });
 
@@ -1685,7 +1726,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.search).toHaveBeenCalledWith({ query: "deployment guide", limit: 5 });
   });
 
@@ -1699,7 +1740,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.submitAiFeedback).toHaveBeenCalledWith({ feedback: "great" });
   });
 
@@ -1713,7 +1754,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.createSource).toHaveBeenCalledWith({ name: "New Source" });
   });
 
@@ -1727,7 +1768,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.listSourceExports).toHaveBeenCalledWith("src_1", {});
   });
 
@@ -1741,7 +1782,7 @@ describe("seclai CLI", () => {
     );
 
     expect(io.exitCode).toBe(0);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client.replaceContentWithInlineText).toHaveBeenCalledWith("cv_1", { text: "new content" });
   });
 
@@ -1884,7 +1925,7 @@ describe("seclai CLI", () => {
 
     expect(io.exitCode).toBe(0);
     expect(mockState.instances).toHaveLength(1);
-    const client = mockState.instances[0];
+    const client = firstClient();
     expect(client!.aiAssistantKnowledgeBase).toHaveBeenCalledWith({ user_input: "Create a support KB" });
   });
 
@@ -2072,7 +2113,7 @@ describe("seclai CLI — SDK 1.5.0 surface", () => {
     const io = makeRuntime();
     await runCli(["node", "seclai", "--api-key", "k", ...argv], io.rt);
     expect(io.exitCode).toBe(0);
-    return { io, client: mockState.instances[mockState.instances.length - 1] };
+    return { io, client: newestClient() };
   }
 
   // --- API version ---
@@ -3034,7 +3075,7 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
 
   test("agents run --stream sends no options unless asked", async () => {
     const bare = await ok(["agents", "run", "a1", "--json", '{"input":"hi"}', "--stream"]);
-    expect(bare.client.runStreamingAgentAndWait).toHaveBeenCalledWith("a1", { input: "hi" }, undefined);
+    expect(bare.client.runStreamingAgentAndWait).toHaveBeenCalledWith("a1", { input: "hi" }, {});
   });
 
   test("agents run --stream --return-on-result", async () => {
@@ -3106,7 +3147,7 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
 
   test("evals non-manual-summary takes an optional agent and a date range", async () => {
     const one = await ok(["evals", "non-manual-summary", "agent_1"]);
-    expect(one.client.getNonManualEvaluationSummary).toHaveBeenCalledWith("agent_1");
+    expect(one.client.getNonManualEvaluationSummary).toHaveBeenCalledWith("agent_1", {});
 
     const account = await ok(["evals", "non-manual-summary", "--days", "7"]);
     expect(account.client.getNonManualEvaluationSummary).toHaveBeenCalledWith(undefined, { days: 7 });
@@ -3192,7 +3233,7 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
 
   test("memory ai last and ai memory-history page by limit and offset", async () => {
     const bare = await ok(["memory", "ai", "last"]);
-    expect(bare.client.getMemoryBankAiLastConversation).toHaveBeenCalledWith();
+    expect(bare.client.getMemoryBankAiLastConversation).toHaveBeenCalledWith({});
 
     const last = await ok(["memory", "ai", "last", "--limit", "10", "--offset", "5"]);
     expect(last.client.getMemoryBankAiLastConversation).toHaveBeenCalledWith({ limit: 10, offset: 5 });
@@ -3226,7 +3267,7 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
     expect(configs.client.listAlertConfigs).toHaveBeenCalledWith({ agentId: "agent_1", scope: "source" });
 
     const prefsBare = await ok(["alerts", "prefs", "list"]);
-    expect(prefsBare.client.listOrganizationAlertPreferences).toHaveBeenCalledWith();
+    expect(prefsBare.client.listOrganizationAlertPreferences).toHaveBeenCalledWith({});
 
     const prefs = await ok(["alerts", "prefs", "list", "--organization-id", "org_1", "--include-defaults"]);
     expect(prefs.client.listOrganizationAlertPreferences).toHaveBeenCalledWith({
@@ -3237,7 +3278,7 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
 
   test("governance ai list sends --limit", async () => {
     const bare = await ok(["governance", "ai", "list"]);
-    expect(bare.client.listGovernanceAiConversations).toHaveBeenCalledWith();
+    expect(bare.client.listGovernanceAiConversations).toHaveBeenCalledWith({});
 
     const limited = await ok(["governance", "ai", "list", "--limit", "5"]);
     expect(limited.client.listGovernanceAiConversations).toHaveBeenCalledWith({ limit: 5 });
@@ -3263,5 +3304,416 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
   test("solutions list sends --search", async () => {
     const { client } = await ok(["solutions", "list", "--search", "support"]);
     expect(client.listSolutions).toHaveBeenCalledWith({ search: "support" });
+  });
+});
+
+describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
+  async function invoke(argv: string[]) {
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    const before = mockState.instances.length;
+    await runCli(["node", "seclai", "--api-key", "k", ...argv], io.rt);
+    const client = mockState.instances.slice(before).pop();
+    return { io, client };
+  }
+
+  async function ok(argv: string[]) {
+    const { io, client } = await invoke(argv);
+    expect(io.stderr).toBe("");
+    expect(io.exitCode).toBe(0);
+    return { io, client: client as SeclaiMock };
+  }
+
+  // A zip header followed by bytes that are not valid UTF-8. Decoding them as
+  // text replaces each invalid sequence, so a corrupted copy differs in length.
+  const BINARY = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0xff, 0xfe, 0x80, 0xc3, 0x28, 0x00, 0xa0, 0xa1]);
+
+  const DOWNLOADS = [
+    ["sources", "exports", "download", "src_1", "exp_1"],
+    ["agents", "runs", "download-attachment", "run_1", "att_1"],
+    ["contents", "attachments", "download", "cv_1", "att_1"],
+  ] as const;
+
+  test.each(DOWNLOADS)("%s %s %s writes the exact bytes to stdout", async (...argv) => {
+    mockState.nextDownload = new Response(BINARY);
+    const { io } = await ok([...argv]);
+    expect(io.stdout).toBe("");
+    expect(Buffer.compare(io.stdoutBytes, Buffer.from(BINARY))).toBe(0);
+  });
+
+  test.each(DOWNLOADS)("%s %s %s --output writes the exact bytes and prints {saved, bytes}", async (...argv) => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "export.zip");
+    try {
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await ok([...argv, "--output", outPath]);
+      expect(Buffer.compare(await readFile(outPath), Buffer.from(BINARY))).toBe(0);
+      expect(JSON.parse(io.stdout)).toEqual({ saved: outPath, bytes: BINARY.length });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(DOWNLOADS)("%s %s %s --output - writes the exact bytes to stdout and no file", async (...argv) => {
+    const cwd = process.cwd();
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    try {
+      process.chdir(tmpDir);
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await ok([...argv, "--output", "-"]);
+      expect(io.stdout).toBe("");
+      expect(Buffer.compare(io.stdoutBytes, Buffer.from(BINARY))).toBe(0);
+      expect(existsSync(path.join(tmpDir, "-"))).toBe(false);
+    } finally {
+      process.chdir(cwd);
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(DOWNLOADS)("%s %s %s streams to stdout instead of reading the whole body first", async (...argv) => {
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    const chunks = [new Uint8Array([1, 2]), new Uint8Array([3, 4])];
+    let pulls = 0;
+    // highWaterMark 0: the body is pulled only while a read is waiting. Each
+    // chunk after the first is offered only once the previous one reached
+    // stdout, so a command that buffers the whole body fails here.
+    mockState.nextDownload = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (pulls > 0 && io.stdoutBytes.length < pulls * 2) {
+              controller.error(new Error("the body was read before the last chunk was written"));
+              return;
+            }
+            const next = chunks[pulls++];
+            if (next) controller.enqueue(next);
+            else controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
+    await runCli(["node", "seclai", "--api-key", "k", ...argv], io.rt);
+    expect(io.stderr).toBe("");
+    expect(io.exitCode).toBe(0);
+    expect([...io.stdoutBytes]).toEqual([1, 2, 3, 4]);
+  });
+
+  test.each(DOWNLOADS)("%s %s %s --output fails with exit 1 and no summary when the transfer fails", async (...argv) => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "export.zip");
+    try {
+      let sent = false;
+      mockState.nextDownload = new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(BINARY);
+            } else {
+              controller.error(new Error("connection reset"));
+            }
+          },
+        }),
+      );
+      const { io } = await invoke([...argv, "--output", outPath]);
+      expect(io.exitCode).toBe(1);
+      expect(io.stderr).toContain("connection reset");
+      expect(io.stdout).toBe("");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // Root writes through a read-only mode, so the refusal can't be seen there.
+  test.skipIf(process.getuid?.() === 0)("--output refuses a target the user made read-only, as 1.9.1 did", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "report.parquet");
+    try {
+      await writeFile(outPath, "keep me");
+      await chmod(outPath, 0o444);
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await invoke(["sources", "exports", "download", "src_1", "exp_1", "--output", outPath]);
+      expect(io.exitCode).toBe(1);
+      expect(io.stderr).toContain("EACCES");
+      expect(await readFile(outPath, "utf8")).toBe("keep me");
+    } finally {
+      await chmod(outPath, 0o644).catch(() => undefined);
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(DOWNLOADS)("%s %s %s --output /dev/null writes to the device", async (...argv) => {
+    mockState.nextDownload = new Response(BINARY);
+    const { io } = await ok([...argv, "--output", "/dev/null"]);
+    expect(JSON.parse(io.stdout)).toEqual({ saved: "/dev/null", bytes: BINARY.length });
+  });
+
+  test("--output to a FIFO writes into the pipe instead of replacing it with a file", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const fifo = path.join(tmpDir, "pipe");
+    const reader = (() => {
+      execFileSync("mkfifo", [fifo]);
+      // `cat` holds the read end open, as a consumer of the pipe would.
+      const child = spawn("cat", [fifo]);
+      const out: Buffer[] = [];
+      child.stdout.on("data", (b: Buffer) => out.push(b));
+      const done = new Promise<void>((resolve) => child.on("exit", () => resolve()));
+      return { child, out, done };
+    })();
+    try {
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await invoke(["sources", "exports", "download", "src_1", "exp_1", "--output", fifo]);
+      const finished = await Promise.race([
+        reader.done.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+      ]);
+      expect(io.stderr).toBe("");
+      expect((await lstat(fifo)).isFIFO()).toBe(true);
+      expect(finished).toBe(true);
+      expect(Buffer.compare(Buffer.concat(reader.out), Buffer.from(BINARY))).toBe(0);
+    } finally {
+      reader.child.kill();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("--output to a symbolic link writes through it and leaves the link in place", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const target = path.join(tmpDir, "real.zip");
+    const link = path.join(tmpDir, "link.zip");
+    try {
+      await writeFile(target, "previous download");
+      await symlink(target, link);
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await ok(["sources", "exports", "download", "src_1", "exp_1", "--output", link]);
+      expect(JSON.parse(io.stdout)).toEqual({ saved: link, bytes: BINARY.length });
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(Buffer.compare(await readFile(target), Buffer.from(BINARY))).toBe(0);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("--output into a directory that refuses new files writes the existing target directly", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "export.zip");
+    try {
+      await writeFile(outPath, "previous download");
+      await chmod(tmpDir, 0o555); // the file stays writable; the directory takes no new entry
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await ok(["sources", "exports", "download", "src_1", "exp_1", "--output", outPath]);
+      expect(JSON.parse(io.stdout)).toEqual({ saved: outPath, bytes: BINARY.length });
+      expect(Buffer.compare(await readFile(outPath), Buffer.from(BINARY))).toBe(0);
+    } finally {
+      await chmod(tmpDir, 0o755);
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("--output into a missing directory names the --output path in the error", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-cli-"));
+    const outPath = path.join(tmpDir, "nodir", "export.zip");
+    try {
+      mockState.nextDownload = new Response(BINARY);
+      const { io } = await invoke(["sources", "exports", "download", "src_1", "exp_1", "--output", outPath]);
+      expect(io.exitCode).toBe(1);
+      expect(io.stderr).toContain(`'${outPath}'`);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("sources exports download refuses an empty --output before downloading", async () => {
+    const { io, client } = await invoke(["sources", "exports", "download", "src_1", "exp_1", "--output", ""]);
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("--output was given an empty value");
+    expect(client).toBeUndefined();
+  });
+
+  // --- #17 item 1: blank positional IDs ---
+
+  test.each([
+    [["agents", "get", ""]],
+    [["sources", "get", " "]],
+    [["kb", "get", ""]],
+    [["memory", "get", "\t"]],
+    [["solutions", "get", ""]],
+    [["alerts", "get", ""]],
+    [["contents", "attachments", "download", "cv_1", ""]],
+    [["evals", "non-manual-summary", " "]],
+  ])("%j refuses a blank ID before building a client", async (argv) => {
+    const { io, client } = await invoke(argv);
+    expect(io.exitCode).not.toBe(0);
+    expect(io.stderr).toContain("Expected an ID, not an empty string.");
+    expect(client).toBeUndefined();
+  });
+
+  test("every positional <…Id> argument refuses a blank value", async () => {
+    const { createProgram } = await importCli();
+    const ids: string[] = [];
+    const walk = (cmd: Command, trail: string): void => {
+      // Commander sets parseArg on an Argument but its typings declare it on Option only.
+      for (const arg of cmd.registeredArguments as ReadonlyArray<
+        Command["registeredArguments"][number] & { parseArg?: (value: string, previous: unknown) => unknown }
+      >) {
+        if (!/Id$/.test(arg.name())) continue;
+        ids.push(`${trail} <${arg.name()}>`);
+        expect(arg.parseArg, `${trail} <${arg.name()}>`).toBeDefined();
+        expect(() => arg.parseArg?.("  ", undefined), `${trail} <${arg.name()}>`).toThrow(
+          "Expected an ID, not an empty string.",
+        );
+        expect(arg.parseArg?.("id_1", undefined)).toBe("id_1");
+      }
+      for (const sub of cmd.commands) walk(sub, `${trail} ${sub.name()}`);
+    };
+    walk(createProgram(makeRuntime().rt), "seclai");
+    expect(ids.length).toBeGreaterThanOrEqual(147);
+  });
+
+  // --- #17 item 2: blank filters ---
+
+  test.each([
+    [["alerts", "list", "--status", ""], "listAlerts"],
+    [["agents", "runs", "list", "agent_1", "--status", ""], "listAgentRuns"],
+    [["models", "experiments", "list", "--start-date", "", "--end-date", "2026-10-01"], "listExperiments"],
+    [["models", "experiments", "list", "--start-date", "2026-10-01", "--end-date", ""], "listExperiments"],
+    [["email", "inbound", "rejections", "--agent-id", ""], "listInboundEmailRejections"],
+    [["email", "optouts", "list", "--agent-id", " "], "listAgentEmailOptOuts"],
+    [["models", "list", "--provider", ""], "listModels"],
+    [["models", "list", "--supports-input-media", ""], "listModels"],
+    [["models", "list", "--supports-output-media", ""], "listModels"],
+    [["models", "embedders", "--supports-input-media", ""], "listEmbeddingModels"],
+    [["search", "--query", "q", "--entity-type", ""], "search"],
+    [["agents", "ai", "history", "agent_1", "--step-type", "llm", "--step-id", ""], "getAgentAiConversationHistory"],
+    [["sources", "contents", "list", "src_1", "--status", ""], "listSourceContents"],
+  ] as const)("%j refuses a blank filter", async (argv, method) => {
+    const { io, client } = await invoke([...argv]);
+    expect(io.exitCode).not.toBe(0);
+    expect(io.stderr).toMatch(/Expected (a value|a date)/);
+    if (client) expect(client[method]).not.toHaveBeenCalled();
+  });
+
+  test("agents run --events --event-filter keeps only the named events", async () => {
+    mockState.nextEvents = [
+      { event: "init", data: { status: "pending" } },
+      { event: "stream_token", data: "hi" },
+      { event: "done", data: { status: "completed" } },
+    ];
+    const { io } = await ok(["agents", "run", "agent_1", "--json", "{}", "--events", "--event-filter", "init, done"]);
+    expect(io.stdout.trim().split("\n").map((l) => JSON.parse(l).event)).toEqual(["init", "done"]);
+  });
+
+  test("agents run --events --output status prints one line per event from the event's own fields", async () => {
+    // Shapes as the server sends them: the run events from
+    // backend/api/src/api/routers/api/agents.py, the stream_* events from
+    // backend/api/src/api/services/agent_run_events.py.
+    mockState.nextEvents = [
+      { event: "init", data: { run_id: "r1", status: "pending" } },
+      { event: "status", data: { run_id: "r1", status: "processing" } },
+      { event: "step_progress", data: { run_id: "r1", step_id: "s1" } },
+      { event: "stream_token", data: { step_id: "s1", token: "Hello", seq: 1 } },
+      { event: "stream_token", data: { step_id: "s1", token: "x".repeat(70), seq: 2 } },
+      { event: "stream_reasoning", data: { text: "Thinking" } },
+      { event: "stream_commentary", data: { phase: "plan", message: "m", text: "Planning" } },
+      { event: "result", data: { run_id: "r1", status: "processing", output: "Hello" } },
+      { event: "done", data: { run_id: "r1", status: "completed" } },
+    ];
+    const { io } = await ok(["agents", "run", "agent_1", "--json", "{}", "--events", "--output", "status"]);
+    expect(io.stdout).toBe(
+      [
+        "init: pending",
+        "status: processing",
+        "step_progress",
+        'stream_token: "Hello"',
+        `stream_token: "${"x".repeat(60)}…"`,
+        'stream_reasoning: "Thinking"',
+        'stream_commentary: "Planning"',
+        "result: processing",
+        "done: completed",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("agents run --events --output status cuts the excerpt by code point, never inside an emoji", async () => {
+    const text = `${"a".repeat(59)}😀tail`;
+    mockState.nextEvents = [{ event: "stream_token", data: { step_id: "s1", token: text, seq: 1 } }];
+    const { io } = await ok(["agents", "run", "agent_1", "--json", "{}", "--events", "--output", "status"]);
+    expect(io.stdout).toBe(`stream_token: "${"a".repeat(59)}😀…"\n`);
+  });
+
+  test("agents run --events --output status names an error's message, and a bare timeout", async () => {
+    mockState.nextEvents = [
+      { event: "error", data: { run_id: "r1", error: "step failed" } },
+      { event: "timeout", data: { run_id: "r1" } },
+    ];
+    const { io } = await ok(["agents", "run", "agent_1", "--json", "{}", "--events", "--output", "status"]);
+    expect(io.stdout).toBe("error: step failed\ntimeout\n");
+  });
+
+  test.each([[""], [","], [" , "]])("agents run --event-filter %j is refused: it names no event", async (value) => {
+    const { io, client } = await invoke(["agents", "run", "agent_1", "--json", "{}", "--events", "--event-filter", value]);
+    expect(io.exitCode).not.toBe(0);
+    expect(io.stderr).toContain("Expected one or more event names, separated by commas.");
+    expect(client).toBeUndefined();
+  });
+
+  test("agents run --event-filter drops blank entries from a list", async () => {
+    mockState.nextEvents = [
+      { event: "init", data: { status: "pending" } },
+      { event: "done", data: { status: "completed" } },
+    ];
+    const { io } = await ok(["agents", "run", "agent_1", "--json", "{}", "--events", "--event-filter", ",done,"]);
+    expect(io.stdout.trim().split("\n").map((l) => JSON.parse(l).event)).toEqual(["done"]);
+  });
+
+  // --- #17 item 3: models experiments list date range ---
+
+  test("models experiments list sends --days, or the two dates together", async () => {
+    const days = await ok(["models", "experiments", "list", "--days", "7", "--limit", "5"]);
+    expect(days.client.listExperiments).toHaveBeenCalledWith({ days: 7, limit: 5 });
+
+    const range = await ok(["models", "experiments", "list", "--start-date", "2026-10-01", "--end-date", "2026-10-15"]);
+    expect(range.client.listExperiments).toHaveBeenCalledWith({ startDate: "2026-10-01", endDate: "2026-10-15" });
+  });
+
+  test.each([
+    [["--start-date", "2026-10-01"], "Pass --start-date and --end-date together, or neither."],
+    [["--end-date", "2026-10-01"], "Pass --start-date and --end-date together, or neither."],
+    [["--days", "7", "--start-date", "2026-10-01", "--end-date", "2026-10-15"], "Pass --days or the two dates, not both"],
+    [["--start-date", "10/01/2026", "--end-date", "2026-10-15"], "Expected a date as YYYY-MM-DD."],
+  ])("models experiments list %j is refused", async (flags, message) => {
+    const { io, client } = await invoke(["models", "experiments", "list", ...flags]);
+    expect(io.exitCode).not.toBe(0);
+    expect(io.stderr).toContain(message);
+    expect(client).toBeUndefined();
+  });
+
+  // --- #17 item 4: enum-valued flags ---
+
+  test("agents run --output refuses a mode other than full, data or status", async () => {
+    const { io, client } = await invoke(["agents", "run", "agent_1", "--json", "{}", "--events", "--output", "dat"]);
+    expect(io.exitCode).not.toBe(0);
+    expect(io.stderr).toContain("Allowed choices are full, data, status.");
+    expect(client).toBeUndefined();
+  });
+
+  test.each([
+    [["kb", "list"], "listKnowledgeBases"],
+    [["memory", "list"], "listMemoryBanks"],
+    [["solutions", "list"], "listSolutions"],
+    [["sources", "list"], "listSources"],
+    [["sources", "contents", "list", "src_1"], "listSourceContents"],
+  ] as const)("%j --order takes asc or desc only", async (argv, method) => {
+    const bad = await invoke([...argv, "--order", "descending"]);
+    expect(bad.io.exitCode).not.toBe(0);
+    expect(bad.io.stderr).toContain("Allowed choices are asc, desc.");
+    expect(bad.client).toBeUndefined();
+
+    const good = await ok([...argv, "--order", "desc", "--sort", "created_at"]);
+    const call = good.client[method].mock.calls[0] ?? [];
+    expect(call[call.length - 1]).toEqual({ order: "desc", sort: "created_at" });
   });
 });

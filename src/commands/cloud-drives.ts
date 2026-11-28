@@ -1,6 +1,13 @@
 import { Command } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
-import { run, createClient, printJson, withLimitOption } from "../helpers.js";
+import {
+  createClient,
+  parseId,
+  pickDefined,
+  printJson,
+  run,
+  withLimitOption,
+} from "../helpers.js";
 
 /** Register `cloud-drives` commands: providers, connections, dependents, skipped files. */
 export function register(program: Command, rt: CliRuntime): void {
@@ -31,7 +38,7 @@ export function register(program: Command, rt: CliRuntime): void {
   drives
     .command("get")
     .description("Get a cloud-drive connection.")
-    .argument("<connectionId>", "Cloud-drive connection ID.")
+    .argument("<connectionId>", "Cloud-drive connection ID.", parseId)
     .action(async (connectionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -45,7 +52,7 @@ export function register(program: Command, rt: CliRuntime): void {
       "Rename a connection and/or change the folder it watches. Changing the folder " +
         "resets the sync cursor, so files already in the new folder do not fire triggers.",
     )
-    .argument("<connectionId>", "Cloud-drive connection ID.")
+    .argument("<connectionId>", "Cloud-drive connection ID.", parseId)
     .option("--name <name>", "New display name.")
     .option(
       "--folder-path <path>",
@@ -91,7 +98,7 @@ export function register(program: Command, rt: CliRuntime): void {
       "Revoke a connection's tokens and stop its change notifications, keeping the " +
         "connection so it can be reconnected from the app.",
     )
-    .argument("<connectionId>", "Cloud-drive connection ID.")
+    .argument("<connectionId>", "Cloud-drive connection ID.", parseId)
     .action(async (connectionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -105,7 +112,7 @@ export function register(program: Command, rt: CliRuntime): void {
       "Delete a connection. Refused with a 409 while an agent trigger or a content " +
         "source still depends on it.",
     )
-    .argument("<connectionId>", "Cloud-drive connection ID.")
+    .argument("<connectionId>", "Cloud-drive connection ID.", parseId)
     .action(async (connectionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -117,7 +124,7 @@ export function register(program: Command, rt: CliRuntime): void {
   drives
     .command("agents")
     .description("List the agents using a connection. Content sources that use it are not listed.")
-    .argument("<connectionId>", "Cloud-drive connection ID.")
+    .argument("<connectionId>", "Cloud-drive connection ID.", parseId)
     .action(async (connectionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -132,14 +139,12 @@ export function register(program: Command, rt: CliRuntime): void {
         "List the files a connection skipped, newest first, with the reason. " +
           "A skipped file fires no trigger.",
       )
-      .argument("<connectionId>", "Cloud-drive connection ID."),
+      .argument("<connectionId>", "Cloud-drive connection ID.", parseId),
     "Maximum rejections to return (1-200, default 50).",
   ).action(async (connectionId: string, opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
-      const o: { limit?: number } = {};
-      if (opts.limit !== undefined) o.limit = opts.limit;
-      printJson(rt, await client.listCloudDriveRejections(connectionId, o));
+      printJson(rt, await client.listCloudDriveRejections(connectionId, pickDefined(opts, "limit")));
     });
   });
 }

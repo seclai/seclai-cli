@@ -22,6 +22,13 @@ import { SeclaiApiVersion } from "@seclai/sdk";
 import { createProgram } from "../src/cli.js";
 import { API_VERSION_NOTES } from "../src/commands/account.js";
 
+/** A regex capture group that takes part in every match of its pattern. */
+function group(m: RegExpMatchArray, i = 1): string {
+  const value = m[i];
+  if (value === undefined) throw new Error(`group ${i} did not take part in ${JSON.stringify(m[0])}`);
+  return value;
+}
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
@@ -48,7 +55,7 @@ function sdkClientMethods(): string[] {
   const names = new Set<string>();
   for (const line of dts.slice(start + 1, end)) {
     const m = /^ {4}([a-zA-Z][A-Za-z0-9_]*)[(<]/.exec(line);
-    if (m) names.add(m[1]);
+    if (m) names.add(group(m));
   }
   return (sdkMethodCache = [...names].sort());
 }
@@ -67,7 +74,7 @@ function calledSdkMethods(): Set<string> {
       } else if (entry.endsWith(".ts")) {
         const src = readFileSync(full, "utf8");
         for (const m of src.matchAll(/\bclient\.([a-zA-Z][A-Za-z0-9_]*)\(/g)) {
-          names.add(m[1]);
+          names.add(group(m));
         }
       }
     }
@@ -201,12 +208,12 @@ function offeredWords(shell: string, script: string): Set<string> {
   };
 
   if (shell === "bash") {
-    for (const m of script.matchAll(/__seclai_reply "([^"]*)"/g)) add(m[1]);
+    for (const m of script.matchAll(/__seclai_reply "([^"]*)"/g)) add(group(m));
   } else if (shell === "zsh") {
     // Entries are `'name:description'` inside `sub=(...)`.
-    for (const m of script.matchAll(/'([a-z][a-z0-9-]*):[^']*'/g)) words.add(m[1]);
+    for (const m of script.matchAll(/'([a-z][a-z0-9-]*):[^']*'/g)) words.add(group(m));
   } else {
-    for (const m of script.matchAll(/-a "([^"]*)"/g)) add(m[1]);
+    for (const m of script.matchAll(/-a "([^"]*)"/g)) add(group(m));
   }
 
   return words;
@@ -216,9 +223,9 @@ function offeredWords(shell: string, script: string): Set<string> {
 function offeredOptions(shell: string, script: string): Set<string> {
   const opts = new Set<string>();
   if (shell === "zsh") {
-    for (const m of script.matchAll(/'(--[a-z-]+)\[/g)) opts.add(m[1]);
+    for (const m of script.matchAll(/'(--[a-z-]+)\[/g)) opts.add(group(m));
   } else if (shell === "fish") {
-    for (const m of script.matchAll(/^complete -c seclai -l ([a-z-]+)/gm)) opts.add(`--${m[1]}`);
+    for (const m of script.matchAll(/^complete -c seclai -l ([a-z-]+)/gm)) opts.add(`--${group(m)}`);
   }
   return opts;
 }
@@ -243,7 +250,7 @@ describe("drift: commands vs completion scripts", () => {
       // `p.length <= 2` and called depth 3 "a bonus rather than a contract",
       // which is exactly why zsh and fish offered none of the twenty-odd
       // `email` leaf commands while the suite stayed green.
-      const names = new Set(commandPaths(program()).map((p) => p[p.length - 1]));
+      const names = new Set(commandPaths(program()).flatMap((p) => p.slice(-1)));
       const missing = [...names].filter((n) => !offered.has(n)).sort();
 
       expect(
@@ -324,7 +331,7 @@ describe("drift: shipped skill content vs its source files", () => {
   }
 
   test("nothing is embedded that no longer exists on disk", () => {
-    const embedded = [...source.matchAll(/\{ name: "([^"]+)", content: `/g)].map((m) => m[1]);
+    const embedded = [...source.matchAll(/\{ name: "([^"]+)", content: `/g)].map((m) => group(m));
     const onDisk = new Set(skillFileNames());
     const orphans = embedded.filter((n) => !onDisk.has(n)).sort();
 

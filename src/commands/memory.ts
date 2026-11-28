@@ -1,20 +1,21 @@
 import { Command } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
 import {
-  run,
+  assertPairedDateRange,
   createClient,
-  printJson,
-  readJsonInput,
-  readAiInput,
-  withAiInputOptions,
-  readJsonObjectInput,
-  listOpts,
-  parseNumber,
+  orderOption,
   parseFilter,
+  parseId,
+  pickDefined,
+  printJson,
+  readAiInput,
+  readJsonInput,
+  run,
+  withAiInputOptions,
   withDateRangeOptions,
-  dateRangeOpts,
+  withJsonInputOptions,
   withOffsetListOptions,
-  offsetListOpts,
+  withPageListOptions,
 } from "../helpers.js";
 
 /** Register `memory` commands: CRUD, stats, utilities, test-compaction, AI assistant. */
@@ -23,40 +24,34 @@ export function register(program: Command, rt: CliRuntime): void {
 
   // --- CRUD ---
 
-  memory
+  withPageListOptions(memory
     .command("list")
-    .description("List memory banks.")
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
+    .description("List memory banks."))
     .option("--sort <field>", "Sort field.")
-    .option("--order <asc|desc>", "Sort direction.")
+    .addOption(orderOption())
     .option("--type <type>", "Keep only one bank type: conversation or general.", parseFilter)
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listMemoryBanks>[0] = listOpts(opts);
-        if (opts.type !== undefined) o.type = opts.type;
-        printJson(rt, await client.listMemoryBanks(o));
+        printJson(rt, await client.listMemoryBanks(pickDefined(opts, "page", "limit", "sort", "order", "type")));
       });
     });
 
-  memory
+  withJsonInputOptions(memory
     .command("create")
-    .description("Create a memory bank.")
-    .option("--json <json>", "Body JSON.")
-    .option("--json-file <path>", "Body JSON file.")
+    .description("Create a memory bank."), "Body")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.createMemoryBank(body as any));
+        printJson(rt, await client.createMemoryBank(body as Parameters<typeof client.createMemoryBank>[0]));
       });
     });
 
   memory
     .command("get")
     .description("Get a memory bank.")
-    .argument("<memoryBankId>", "Memory bank ID.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId)
     .action(async (memoryBankId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -64,24 +59,22 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  memory
+  withJsonInputOptions(memory
     .command("update")
     .description("Update a memory bank.")
-    .argument("<memoryBankId>", "Memory bank ID.")
-    .option("--json <json>", "Update body JSON.")
-    .option("--json-file <path>", "Update body JSON file.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId), "Update body")
     .action(async (memoryBankId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.updateMemoryBank(memoryBankId, body as any));
+        printJson(rt, await client.updateMemoryBank(memoryBankId, body as Parameters<typeof client.updateMemoryBank>[1]));
       });
     });
 
   memory
     .command("delete")
     .description("Delete a memory bank.")
-    .argument("<memoryBankId>", "Memory bank ID.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId)
     .action(async (memoryBankId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -100,24 +93,16 @@ export function register(program: Command, rt: CliRuntime): void {
           "either one alone is refused, because the API would ignore it, and so are both with --days, " +
           "because the API would ignore --days.",
       )
-      .argument("<memoryBankId>", "Memory bank ID."),
+      .argument("<memoryBankId>", "Memory bank ID.", parseId),
   ).action(async (memoryBankId: string, opts) => {
     await run(rt, async () => {
       // The API ignores a lone start or end date and falls back to the last
       // `days` days, which would print a summary for a range nobody asked for.
-      if ((opts.startDate === undefined) !== (opts.endDate === undefined)) {
-        throw new Error("Pass --start-date and --end-date together, or neither.");
-      }
-      if (opts.days !== undefined && opts.startDate !== undefined) {
-        throw new Error("Pass --days or the two dates, not both: the API ignores --days when the dates are given.");
-      }
+      assertPairedDateRange(opts);
       const client = createClient(program.opts<GlobalOptions>());
-      const range = dateRangeOpts(opts);
       printJson(
         rt,
-        Object.keys(range).length > 0
-          ? await client.getMemoryBankStats(memoryBankId, range)
-          : await client.getMemoryBankStats(memoryBankId),
+        await client.getMemoryBankStats(memoryBankId, pickDefined(opts, "days", "startDate", "endDate")),
       );
     });
   });
@@ -125,7 +110,7 @@ export function register(program: Command, rt: CliRuntime): void {
   memory
     .command("agents")
     .description("List agents using a memory bank.")
-    .argument("<memoryBankId>", "Memory bank ID.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId)
     .action(async (memoryBankId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -136,7 +121,7 @@ export function register(program: Command, rt: CliRuntime): void {
   memory
     .command("compact")
     .description("Compact a memory bank.")
-    .argument("<memoryBankId>", "Memory bank ID.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId)
     .action(async (memoryBankId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -148,7 +133,7 @@ export function register(program: Command, rt: CliRuntime): void {
   memory
     .command("delete-source")
     .description("Delete a memory bank's source data.")
-    .argument("<memoryBankId>", "Memory bank ID.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId)
     .action(async (memoryBankId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -167,30 +152,26 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  memory
+  withJsonInputOptions(memory
     .command("test-compaction")
     .description("Test compaction on a memory bank.")
-    .argument("<memoryBankId>", "Memory bank ID.")
-    .option("--json <json>", "Test config JSON.")
-    .option("--json-file <path>", "Test config JSON file.")
+    .argument("<memoryBankId>", "Memory bank ID.", parseId), "Test config")
     .action(async (memoryBankId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.testMemoryBankCompaction(memoryBankId, body as any));
+        printJson(rt, await client.testMemoryBankCompaction(memoryBankId, body as Parameters<typeof client.testMemoryBankCompaction>[1]));
       });
     });
 
-  memory
+  withJsonInputOptions(memory
     .command("test-compaction-standalone")
-    .description("Test compaction prompt standalone (no memory bank required).")
-    .option("--json <json>", "Test config JSON.")
-    .option("--json-file <path>", "Test config JSON file.")
+    .description("Test compaction prompt standalone (no memory bank required)."), "Test config")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.testCompactionPromptStandalone(body as any));
+        printJson(rt, await client.testCompactionPromptStandalone(body as Parameters<typeof client.testCompactionPromptStandalone>[0]));
       });
     });
 
@@ -205,7 +186,7 @@ export function register(program: Command, rt: CliRuntime): void {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateMemoryBankConfig(body as any));
+        printJson(rt, await client.generateMemoryBankConfig(body as Parameters<typeof client.generateMemoryBankConfig>[0]));
       });
     });
 
@@ -217,26 +198,18 @@ export function register(program: Command, rt: CliRuntime): void {
   ).action(async (opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
-      const page = offsetListOpts(opts);
-      printJson(
-        rt,
-        Object.keys(page).length > 0
-          ? await client.getMemoryBankAiLastConversation(page)
-          : await client.getMemoryBankAiLastConversation(),
-      );
+      printJson(rt, await client.getMemoryBankAiLastConversation(pickDefined(opts, "limit", "offset")));
     });
   });
 
-  ai.command("accept")
+  withJsonInputOptions(ai.command("accept")
     .description("Accept a memory bank AI suggestion.")
-    .argument("<conversationId>", "Conversation ID.")
-    .option("--json <json>", "Accept body JSON.")
-    .option("--json-file <path>", "Accept body JSON file.")
+    .argument("<conversationId>", "Conversation ID.", parseId), "Accept body")
     .action(async (conversationId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.acceptMemoryBankAiSuggestion(conversationId, body as any));
+        printJson(rt, await client.acceptMemoryBankAiSuggestion(conversationId, body as Parameters<typeof client.acceptMemoryBankAiSuggestion>[1]));
       });
     });
 }

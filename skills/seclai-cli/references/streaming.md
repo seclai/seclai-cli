@@ -15,7 +15,8 @@ seclai agents run <agentId> --json '{"input":"Hello"}' --stream --throw-on-incom
 `--throw-on-incomplete` exits with an error instead of printing a run that has
 not finished, when the stream ends before the run is done or the server answers
 with plain JSON for an unfinished run. A broken stream exits with an error
-either way.
+either way, unless its `done` event, or with `--return-on-result` its `result`
+event, had already arrived.
 
 When `--stream` or `--poll` gives up, for example on `--timeout-ms` or with
 `--throw-on-incomplete`, the command exits 1 and prints nothing on stdout. The
@@ -32,11 +33,12 @@ seclai agents run <agentId> --json '{"input":"Hello"}' --events
 # only data payloads (no event metadata)
 seclai agents run <agentId> --json '{"input":"Hello"}' --events --output data
 
-# only status events
+# one line per event: its name, then the run's status for init/status/result/done
+# ("done: completed"), the message for error, or the start of streamed text
 seclai agents run <agentId> --json '{"input":"Hello"}' --events --output status
 
 # filter specific event types
-seclai agents run <agentId> --json '{"input":"Hello"}' --events --event-filter "status,data"
+seclai agents run <agentId> --json '{"input":"Hello"}' --events --event-filter "init,done"
 
 # also receive the model's reasoning as stream_reasoning events
 seclai agents run <agentId> --json '{"input":"Hello","include_reasoning":true}' --events

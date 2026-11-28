@@ -1,6 +1,19 @@
 import { Command } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
-import { run, createClient, printJson, readJsonInput, readAiInput, withAiInputOptions, listOpts, parseNumber, parseFilter } from "../helpers.js";
+import {
+  createClient,
+  orderOption,
+  parseFilter,
+  parseId,
+  pickDefined,
+  printJson,
+  readAiInput,
+  readJsonInput,
+  run,
+  withAiInputOptions,
+  withJsonInputOptions,
+  withPageListOptions,
+} from "../helpers.js";
 
 /** Register `solutions` commands: CRUD, link/unlink, conversations, AI assistant. */
 export function register(program: Command, rt: CliRuntime): void {
@@ -8,40 +21,34 @@ export function register(program: Command, rt: CliRuntime): void {
 
   // --- CRUD ---
 
-  solutions
+  withPageListOptions(solutions
     .command("list")
-    .description("List solutions.")
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
+    .description("List solutions."))
     .option("--sort <field>", "Sort field.")
-    .option("--order <asc|desc>", "Sort direction.")
+    .addOption(orderOption())
     .option("--search <text>", "Keep solutions whose name contains this text (case-insensitive).", parseFilter)
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listSolutions>[0] = listOpts(opts);
-        if (opts.search !== undefined) o.search = opts.search;
-        printJson(rt, await client.listSolutions(o));
+        printJson(rt, await client.listSolutions(pickDefined(opts, "page", "limit", "sort", "order", "search")));
       });
     });
 
-  solutions
+  withJsonInputOptions(solutions
     .command("create")
-    .description("Create a solution.")
-    .option("--json <json>", "Body JSON.")
-    .option("--json-file <path>", "Body JSON file.")
+    .description("Create a solution."), "Body")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.createSolution(body as any));
+        printJson(rt, await client.createSolution(body as Parameters<typeof client.createSolution>[0]));
       });
     });
 
   solutions
     .command("get")
     .description("Get a solution.")
-    .argument("<solutionId>", "Solution ID.")
+    .argument("<solutionId>", "Solution ID.", parseId)
     .action(async (solutionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -49,24 +56,22 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  solutions
+  withJsonInputOptions(solutions
     .command("update")
     .description("Update a solution.")
-    .argument("<solutionId>", "Solution ID.")
-    .option("--json <json>", "Update body JSON.")
-    .option("--json-file <path>", "Update body JSON file.")
+    .argument("<solutionId>", "Solution ID.", parseId), "Update body")
     .action(async (solutionId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.updateSolution(solutionId, body as any));
+        printJson(rt, await client.updateSolution(solutionId, body as Parameters<typeof client.updateSolution>[1]));
       });
     });
 
   solutions
     .command("delete")
     .description("Delete a solution.")
-    .argument("<solutionId>", "Solution ID.")
+    .argument("<solutionId>", "Solution ID.", parseId)
     .action(async (solutionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -80,7 +85,7 @@ export function register(program: Command, rt: CliRuntime): void {
   solutions
     .command("link")
     .description("Link resources to a solution. Use --agents, --kb, or --sources with JSON array of IDs.")
-    .argument("<solutionId>", "Solution ID.")
+    .argument("<solutionId>", "Solution ID.", parseId)
     .option("--agents <json>", "Link agents (JSON body).")
     .option("--kb <json>", "Link knowledge bases (JSON body).")
     .option("--sources <json>", "Link sources (JSON body).")
@@ -109,7 +114,7 @@ export function register(program: Command, rt: CliRuntime): void {
   solutions
     .command("unlink")
     .description("Unlink resources from a solution. Use --agents, --kb, or --sources with JSON array of IDs.")
-    .argument("<solutionId>", "Solution ID.")
+    .argument("<solutionId>", "Solution ID.", parseId)
     .option("--agents <json>", "Unlink agents (JSON body).")
     .option("--kb <json>", "Unlink knowledge bases (JSON body).")
     .option("--sources <json>", "Unlink sources (JSON body).")
@@ -142,7 +147,7 @@ export function register(program: Command, rt: CliRuntime): void {
   convos
     .command("list")
     .description("List conversations for a solution.")
-    .argument("<solutionId>", "Solution ID.")
+    .argument("<solutionId>", "Solution ID.", parseId)
     .action(async (solutionId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -150,32 +155,28 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  convos
+  withJsonInputOptions(convos
     .command("add")
     .description("Add a conversation turn.")
-    .argument("<solutionId>", "Solution ID.")
-    .option("--json <json>", "Turn body JSON.")
-    .option("--json-file <path>", "Turn body JSON file.")
+    .argument("<solutionId>", "Solution ID.", parseId), "Turn body")
     .action(async (solutionId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.addSolutionConversationTurn(solutionId, body as any));
+        printJson(rt, await client.addSolutionConversationTurn(solutionId, body as Parameters<typeof client.addSolutionConversationTurn>[1]));
       });
     });
 
-  convos
+  withJsonInputOptions(convos
     .command("mark")
     .description("Mark a conversation turn.")
-    .argument("<solutionId>", "Solution ID.")
-    .argument("<conversationId>", "Conversation ID.")
-    .option("--json <json>", "Mark body JSON.")
-    .option("--json-file <path>", "Mark body JSON file.")
+    .argument("<solutionId>", "Solution ID.", parseId)
+    .argument("<conversationId>", "Conversation ID.", parseId), "Mark body")
     .action(async (solutionId: string, conversationId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        await client.markSolutionConversationTurn(solutionId, conversationId, body as any);
+        await client.markSolutionConversationTurn(solutionId, conversationId, body as Parameters<typeof client.markSolutionConversationTurn>[2]);
         printJson(rt, { ok: true });
       });
     });
@@ -187,57 +188,55 @@ export function register(program: Command, rt: CliRuntime): void {
   withAiInputOptions(
     ai.command("generate")
       .description("Generate a solution AI plan.")
-      .argument("<solutionId>", "Solution ID.")
+      .argument("<solutionId>", "Solution ID.", parseId)
   ).action(async (solutionId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateSolutionAiPlan(solutionId, body as any));
+        printJson(rt, await client.generateSolutionAiPlan(solutionId, body as Parameters<typeof client.generateSolutionAiPlan>[1]));
       });
     });
 
   withAiInputOptions(
     ai.command("kb")
       .description("Generate a KB plan via solution AI.")
-      .argument("<solutionId>", "Solution ID.")
+      .argument("<solutionId>", "Solution ID.", parseId)
   ).action(async (solutionId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateSolutionAiKnowledgeBase(solutionId, body as any));
+        printJson(rt, await client.generateSolutionAiKnowledgeBase(solutionId, body as Parameters<typeof client.generateSolutionAiKnowledgeBase>[1]));
       });
     });
 
   withAiInputOptions(
     ai.command("source")
       .description("Generate a source plan via solution AI.")
-      .argument("<solutionId>", "Solution ID.")
+      .argument("<solutionId>", "Solution ID.", parseId)
   ).action(async (solutionId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateSolutionAiSource(solutionId, body as any));
+        printJson(rt, await client.generateSolutionAiSource(solutionId, body as Parameters<typeof client.generateSolutionAiSource>[1]));
       });
     });
 
-  ai.command("accept")
+  withJsonInputOptions(ai.command("accept")
     .description("Accept a solution AI plan.")
-    .argument("<solutionId>", "Solution ID.")
-    .argument("<conversationId>", "Conversation ID.")
-    .option("--json <json>", "Accept body JSON.")
-    .option("--json-file <path>", "Accept body JSON file.")
+    .argument("<solutionId>", "Solution ID.", parseId)
+    .argument("<conversationId>", "Conversation ID.", parseId), "Accept body")
     .action(async (solutionId: string, conversationId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.acceptSolutionAiPlan(solutionId, conversationId, body as any));
+        printJson(rt, await client.acceptSolutionAiPlan(solutionId, conversationId, body as Parameters<typeof client.acceptSolutionAiPlan>[2]));
       });
     });
 
   ai.command("decline")
     .description("Decline a solution AI plan.")
-    .argument("<solutionId>", "Solution ID.")
-    .argument("<conversationId>", "Conversation ID.")
+    .argument("<solutionId>", "Solution ID.", parseId)
+    .argument("<conversationId>", "Conversation ID.", parseId)
     .action(async (solutionId: string, conversationId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());

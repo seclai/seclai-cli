@@ -4,6 +4,34 @@
 
 ### Changed
 
+- Require `@seclai/sdk` 1.11.0
+- Write a download to stdout as it arrives, in `sources exports download`, `agents runs download-attachment` and `contents attachments download`, rather than reading the whole file into memory first ([#15](https://github.com/seclai/seclai-cli/issues/15))
+- Say in the `--output` help of the download commands, the README and the bundled skill that a transfer that fails can leave a partial file at the path ([#15](https://github.com/seclai/seclai-cli/issues/15))
+- Say in the help of every `--json` and `--json-file` option that `-` reads the body from stdin ([#17](https://github.com/seclai/seclai-cli/issues/17))
+
+### Added
+
+- Add `--output <path>` to `sources exports download`, which prints `{saved, bytes}` like the other download commands ([#15](https://github.com/seclai/seclai-cli/issues/15))
+
+### Fixed
+
+- Refuse an empty or whitespace-only positional ID, in every command that takes one (`<agentId>`, `<runId>`, `<sourceId>` and the rest), before any request is sent. `agents get ""` requested `GET /agents/`, which the API answers with every agent and status 200, and `sources get`, `kb get`, `memory get`, `solutions get`, `alerts get` and `cloud-drives get` did the same. Whitespace around an ID is trimmed ([#17](https://github.com/seclai/seclai-cli/issues/17))
+- Refuse an empty or whitespace-only value for `--status` on `alerts list`, `agents runs list` and `sources contents list`, `--agent-id` on `email inbound rejections` and `email optouts list`, `--provider`, `--supports-input-media` and `--supports-output-media` on `models list`, `--supports-input-media` on `models embedders`, `--entity-type` on `search`, `--step-id` on `agents ai history`, and `--event-filter` on `agents run`, which also refuses a list of only commas. Each was dropped or sent empty, which returned unfiltered results that looked filtered, or, for `--provider` and `--step-id`, no results. Values are trimmed ([#17](https://github.com/seclai/seclai-cli/issues/17))
+- Take `--start-date` and `--end-date` of `models experiments list` as `YYYY-MM-DD`, and refuse either one alone, or both with `--days`, because the API reads the dates only as a pair and then ignores `--days` ([#17](https://github.com/seclai/seclai-cli/issues/17))
+- Refuse an `--order` other than `asc` or `desc` on `kb list`, `memory list`, `solutions list`, `sources list` and `sources contents list`, and an `agents run --output` other than `full`, `data` or `status`, which became `full` ([#17](https://github.com/seclai/seclai-cli/issues/17))
+- Write the exact bytes of an export in `sources exports download`. The response was decoded as UTF-8 text, which replaced every invalid byte sequence and corrupted `parquet` and `zip` exports ([#15](https://github.com/seclai/seclai-cli/issues/15))
+- Print one line per event from the fields events have with `agents run --events --output status`: the event name, then the run's status for `init`, `status`, `result` and `done` (`done: completed`), the message for `error`, or the first 60 characters of the text of `stream_token`, `stream_reasoning` and `stream_commentary`, as JSON. Every line read `event: ` followed by the event's data as JSON, because it read fields no event has ([#17](https://github.com/seclai/seclai-cli/issues/17))
+- Write the bytes to stdout for `--output -` in `sources exports download`, `agents runs download-attachment` and `contents attachments download`, as without `--output`, matching `-` for stdin in `--json` and `--json-file`. It wrote a file named `-` in the current directory and printed `{"saved": "-", ...}` ([#22](https://github.com/seclai/seclai-cli/issues/22))
+- Report in the `bytes` of the `--output` summary the bytes written, in `sources exports download`, `agents runs download-attachment` and `contents attachments download`. It gave the target's size after the write, so `/dev/null`, a pipe, or a symbolic link to `/dev/stdout` reported 0 or another wrong count ([#21](https://github.com/seclai/seclai-cli/pull/21))
+- Exit 1 from `agents run --stream` when the server reports an `error` or `timeout` event, with the error on stderr, followed by the latest snapshot of the run when there is one. Without `--throw-on-incomplete`, it printed that snapshot as the result and exited 0 when the run's status was not `pending` ([#21](https://github.com/seclai/seclai-cli/pull/21))
+- Stop the polling of `agents run --poll` at `--timeout-ms`, as `@seclai/sdk` 1.11.0 `runAgentAndPoll()` does (its CHANGELOG has the details). It could overshoot by up to one `--poll-interval-ms`. A run that ends during the last interval now times out, and a `--timeout-ms` no greater than `--poll-interval-ms` (whose default is 2000) now sends no poll ([#21](https://github.com/seclai/seclai-cli/pull/21))
+- Read a final line with no trailing newline in `agents run --stream` and `--events`, and keep an event read in full before the stream broke or timed out: `--events` prints it before the error, and `--stream` prints a `done` run read so, or with `--return-on-result` a `result` run ([#21](https://github.com/seclai/seclai-cli/pull/21))
+- Keep the named events with `agents run --events --event-filter`. The filter read a field no event has, so it printed nothing at all ([#17](https://github.com/seclai/seclai-cli/issues/17))
+
+## [1.9.1] - 2026-11-27
+
+### Changed
+
 - Require `@seclai/sdk` 1.10.0
 - Describe what `agents runs cancel` cancels on every API version: a run that has not ended (`queued`, `pending`, `processing`, `waiting_human` or `waiting_scheduled`), and, when another agent's `call_agent` step is still waiting for the run, also the outermost calling run and every run below it that has not reported its result. `email inbound cancel-queued` now says it cancels the queued runs, which end `cancelled` from `2026-11-08` and `failed` below it
 - Describe the `attachmentId` of `agents runs download-attachment` as the `id` of an entry in a run's or step's `attachments`, or the storage key that webhook and email links carry, rather than a key from run output manifests, which exist only below `2026-09-30`
@@ -249,6 +277,8 @@ _Stable release. No functional changes since 0.0.2._
 
 _Initial release._
 
+[1.10.0]: https://github.com/seclai/seclai-cli/releases/tag/1.10.0
+[1.9.1]: https://github.com/seclai/seclai-cli/releases/tag/1.9.1
 [1.9.0]: https://github.com/seclai/seclai-cli/releases/tag/1.9.0
 [1.8.1]: https://github.com/seclai/seclai-cli/releases/tag/1.8.1
 [1.8.0]: https://github.com/seclai/seclai-cli/releases/tag/1.8.0

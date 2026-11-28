@@ -1,29 +1,29 @@
 import { Command } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
 import {
-  run,
   createClient,
+  parseId,
+  pickDefined,
   printJson,
-  readJsonInput,
   readAiInput,
+  readJsonInput,
+  run,
   withAiInputOptions,
+  withJsonInputOptions,
   withOffsetListOptions,
-  offsetListOpts,
 } from "../helpers.js";
 
 /** Register top-level `ai` commands: feedback, domain assistants (kb/source/solution/memory), accept/decline. */
 export function register(program: Command, rt: CliRuntime): void {
   const ai = program.command("ai").description("Top-level AI assistant.");
 
-  ai.command("feedback")
-    .description("Submit AI feedback.")
-    .option("--json <json>", "Feedback body JSON.")
-    .option("--json-file <path>", "Feedback body JSON file.")
+  withJsonInputOptions(ai.command("feedback")
+    .description("Submit AI feedback."), "Feedback body")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.submitAiFeedback(body as any));
+        printJson(rt, await client.submitAiFeedback(body as Parameters<typeof client.submitAiFeedback>[0]));
       });
     });
 
@@ -34,7 +34,7 @@ export function register(program: Command, rt: CliRuntime): void {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.aiAssistantKnowledgeBase(body as any));
+        printJson(rt, await client.aiAssistantKnowledgeBase(body as Parameters<typeof client.aiAssistantKnowledgeBase>[0]));
       });
     });
 
@@ -45,7 +45,7 @@ export function register(program: Command, rt: CliRuntime): void {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.aiAssistantSource(body as any));
+        printJson(rt, await client.aiAssistantSource(body as Parameters<typeof client.aiAssistantSource>[0]));
       });
     });
 
@@ -56,7 +56,7 @@ export function register(program: Command, rt: CliRuntime): void {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.aiAssistantSolution(body as any));
+        printJson(rt, await client.aiAssistantSolution(body as Parameters<typeof client.aiAssistantSolution>[0]));
       });
     });
 
@@ -67,7 +67,7 @@ export function register(program: Command, rt: CliRuntime): void {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.aiAssistantMemoryBank(body as any));
+        printJson(rt, await client.aiAssistantMemoryBank(body as Parameters<typeof client.aiAssistantMemoryBank>[0]));
       });
     });
 
@@ -79,32 +79,24 @@ export function register(program: Command, rt: CliRuntime): void {
   ).action(async (opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
-      const page = offsetListOpts(opts);
-      printJson(
-        rt,
-        Object.keys(page).length > 0
-          ? await client.getAiAssistantMemoryBankHistory(page)
-          : await client.getAiAssistantMemoryBankHistory(),
-      );
+      printJson(rt, await client.getAiAssistantMemoryBankHistory(pickDefined(opts, "limit", "offset")));
     });
   });
 
-  ai.command("accept")
+  withJsonInputOptions(ai.command("accept")
     .description("Accept an AI assistant plan.")
-    .argument("<conversationId>", "Conversation ID.")
-    .option("--json <json>", "Accept body JSON.")
-    .option("--json-file <path>", "Accept body JSON file.")
+    .argument("<conversationId>", "Conversation ID.", parseId), "Accept body")
     .action(async (conversationId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.acceptAiAssistantPlan(conversationId, body as any));
+        printJson(rt, await client.acceptAiAssistantPlan(conversationId, body as Parameters<typeof client.acceptAiAssistantPlan>[1]));
       });
     });
 
   ai.command("decline")
     .description("Decline an AI assistant plan.")
-    .argument("<conversationId>", "Conversation ID.")
+    .argument("<conversationId>", "Conversation ID.", parseId)
     .action(async (conversationId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -113,16 +105,14 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  ai.command("memory-accept")
+  withJsonInputOptions(ai.command("memory-accept")
     .description("Accept an AI memory bank suggestion.")
-    .argument("<conversationId>", "Conversation ID.")
-    .option("--json <json>", "Accept body JSON.")
-    .option("--json-file <path>", "Accept body JSON file.")
+    .argument("<conversationId>", "Conversation ID.", parseId), "Accept body")
     .action(async (conversationId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.acceptAiMemoryBankSuggestion(conversationId, body as any));
+        printJson(rt, await client.acceptAiMemoryBankSuggestion(conversationId, body as Parameters<typeof client.acceptAiMemoryBankSuggestion>[1]));
       });
     });
 }

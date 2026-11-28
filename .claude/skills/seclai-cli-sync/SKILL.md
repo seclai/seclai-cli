@@ -127,6 +127,6 @@ this repo:
   `listEmailDomains()` is an implementation detail. Group a family of new
   commands into one entry rather than listing each endpoint.
 
-A removed flag is `Removed` and `**Breaking:**` even when it never worked —
-scripts passing `--severity` used to succeed and now fail, and that is what a
-reader needs to know.
+A removed flag is `Removed`. It is `**Breaking:**` only if it worked; one that
+never did (`--severity`, which returned unfiltered results) is not, though the
+entry still says scripts passing it now fail.

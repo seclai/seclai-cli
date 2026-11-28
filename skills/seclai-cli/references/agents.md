@@ -73,9 +73,9 @@ seclai agents run <agentId> --json '{"input":"Hello"}'
 seclai agents run <agentId> --json '{"input":"Hello"}' --stream [--timeout-ms 60000]
 
 # events — every SSE event as an NDJSON line
-# --output: full (entire event), data (event data only), status (one-line summary)
-# --event-filter: comma-separated event types, e.g. "status,data"
-seclai agents run <agentId> --json '{"input":"Hello"}' --events [--output full|data|status] [--event-filter "status,data"]
+# --output: full (entire event), data (event data only), status (one line per event: its name, plus the run's status, an error's message or the start of streamed text)
+# --event-filter: comma-separated event names, such as init, status, stream_token, result, done, error or timeout
+seclai agents run <agentId> --json '{"input":"Hello"}' --events [--output full|data|status] [--event-filter "init,done"]
 
 # poll — submit, then poll until complete
 seclai agents run <agentId> --json '{"input":"Hello"}' --poll [--poll-interval-ms 2000] [--include-step-outputs]
@@ -104,8 +104,8 @@ seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N]
 seclai agents runs download-attachment <runId> <attachmentId> [--download-name <name>] [--range-start N [--range-end N] | --range-suffix N] [--output <path>]
 ```
 
-Without `--output`, raw bytes go to stdout — redirect to a file rather than
-letting them hit the terminal.
+Downloads write to stdout or `--output` the same way for every download
+command; see "Downloads" in [SKILL.md](../SKILL.md).
 
 ## Definitions
 

@@ -1,6 +1,13 @@
 import { Command, Option } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
-import { run, createClient, printJson, parseNumber } from "../helpers.js";
+import {
+  createClient,
+  parseFilter,
+  parseNumber,
+  pickDefined,
+  printJson,
+  run,
+} from "../helpers.js";
 
 /** Register the `search` command for querying across Seclai resources, and `docs search`. */
 export function register(program: Command, rt: CliRuntime): void {
@@ -9,16 +16,17 @@ export function register(program: Command, rt: CliRuntime): void {
     .description("Search across Seclai resources.")
     .requiredOption("--query <text>", "Search query text.")
     .option("--limit <n>", "Max results.", parseNumber)
-    .option("--entity-type <type>", "Filter by entity type (e.g. agent, source, knowledge_base, memory_bank).")
+    .option(
+      "--entity-type <type>",
+      "Filter by entity type (e.g. agent, source, knowledge_base, memory_bank).",
+      parseFilter,
+    )
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.search>[0] = { query: opts.query };
-        if (opts.limit !== undefined) o.limit = opts.limit;
-        // `!== undefined`, not truthiness: `--entity-type "$T"` with T unset
-        // would otherwise be dropped and silently return every entity type.
-        if (opts.entityType !== undefined) o.entityType = opts.entityType;
-        printJson(rt, await client.search(o));
+        // A blank --entity-type is refused by parseFilter: the API reads
+        // `entity_type=` as no filter and returns every entity type.
+        printJson(rt, await client.search({ query: opts.query, ...pickDefined(opts, "limit", "entityType") }));
       });
     });
 
@@ -35,10 +43,7 @@ export function register(program: Command, rt: CliRuntime): void {
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.searchDocs>[0] = { query: opts.query };
-        if (opts.mode !== undefined) o.mode = opts.mode;
-        if (opts.limit !== undefined) o.limit = opts.limit;
-        printJson(rt, await client.searchDocs(o));
+        printJson(rt, await client.searchDocs({ query: opts.query, ...pickDefined(opts, "mode", "limit") }));
       });
     });
 }
