@@ -257,18 +257,26 @@ export function printError(rt: CliRuntime, err: unknown): void {
     rt.writeErr(`status: ${err.statusCode}\n`);
     rt.writeErr(`url: ${err.url}\n`);
     if (err.responseText) rt.writeErr(`response: ${err.responseText}\n`);
+    // A 416 from a ranged download carries the file's size here (bytes */<size>).
+    const contentRange = err.headers?.get("content-range");
+    if (contentRange) rt.writeErr(`content-range: ${contentRange}\n`);
     return;
   }
 
   if (err instanceof SeclaiConfigurationError) {
     rt.writeErr(`${err.name}: ${err.message}\n`);
-    // The hint has to match the failure. This error covers both missing
-    // credentials and an unknown API version, and the version case used to be
-    // answered with "set your API key" — advice for a problem the caller does
-    // not have. The SDK also names its own option (`allowUnknownApiVersion`),
-    // which is not something you can type at a terminal.
+    // The hint has to match the failure. This error covers missing
+    // credentials, an unknown API version and an invalid byte range, and the
+    // version case used to be answered with "set your API key" — advice for a
+    // problem the caller does not have. The SDK also names its own options
+    // (`allowUnknownApiVersion`, `rangeStart`), which are not something you
+    // can type at a terminal, so the hints name the flags.
     if (/api version/i.test(err.message)) {
       rt.writeErr(`hint: Pass --allow-unknown-api-version to send it anyway.\n`);
+    } else if (/byte range/i.test(err.message)) {
+      rt.writeErr(
+        `hint: --range-end needs --range-start and must not be less than it; --range-suffix goes alone and must be at least 1.\n`,
+      );
     } else {
       rt.writeErr(`hint: Set the SECLAI_API_KEY environment variable or pass --api-key.\n`);
     }
@@ -500,10 +508,16 @@ export async function readAiInput(
 }
 
 /**
- * Write a download response to `output` and print `{saved, bytes}`. With no
- * `output`, write the raw bytes to stdout.
+ * Write a download response to `output` and print `{saved, bytes}`, followed by
+ * the fields of `summary` when given. With no `output`, write the raw bytes to
+ * stdout and print nothing else.
  */
-export async function writeDownload(rt: CliRuntime, res: Response, output?: string): Promise<void> {
+export async function writeDownload(
+  rt: CliRuntime,
+  res: Response,
+  output?: string,
+  summary?: Record<string, unknown>,
+): Promise<void> {
   if (!output) {
     rt.writeOutBytes(new Uint8Array(await res.arrayBuffer()));
     return;
@@ -522,7 +536,7 @@ export async function writeDownload(rt: CliRuntime, res: Response, output?: stri
     await writeFile(output, Buffer.from(await res.arrayBuffer()));
   }
   const { size } = await stat(output);
-  printJson(rt, { saved: output, bytes: size });
+  printJson(rt, { saved: output, bytes: size, ...summary });
 }
 
 /**

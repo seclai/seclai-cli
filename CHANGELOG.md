@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.10.0] - 2026-11-27
+
+### Changed
+
+- Require `@seclai/sdk` 1.10.0
+- Describe what `agents runs cancel` cancels on every API version: a run that has not ended (`queued`, `pending`, `processing`, `waiting_human` or `waiting_scheduled`), and, for a run started by another agent's `call_agent` step that is still waiting for it, the outermost calling run too. `email inbound cancel-queued` now says it cancels the queued runs, which end `cancelled` from `2026-11-08` and `failed` below it
+- Describe the `attachmentId` of `agents runs download-attachment` as the `id` of an entry in a run's or step's `attachments`, or the storage key that webhook and email links carry, rather than a key from run output manifests, which exist only below `2026-09-30`
+- Say in `api-version --help` and the README that from `2026-11-04` `evals criteria create` and `update` need a `step_id` naming the step carrying `run_result`, as the API reference now does, in place of a `display_result` or `streaming_result` step
+- Describe `--query` of `agents examples list` as what the agent should do, ranked by match, and as words every entry must contain only below `2026-11-09`
+- Give `processing` rather than `running`, which no run has, as an example in `agents runs list --status --help`
+
+### Added
+
+- Add `--range-start`, `--range-end` and `--range-suffix` to `agents runs download-attachment`, to download one byte range of a file: `--range-start` alone reads to the end, with `--range-end` (inclusive) it reads that span, and `--range-suffix` alone reads the last that many bytes. With `--output`, the summary printed also gives the response `status`, 206 for a range or 200 for the whole file of an empty one, and its `content_range`. A range starting at or past the end of a non-empty file fails with HTTP status 416 and exit code 1
+- Print the `content-range` header after an API error that carries one, such as a 416 from a ranged download, whose `bytes */<size>` gives the file's size
+- Accept `2026-11-08`, `2026-11-09`, `2026-11-14` and `2026-11-19` for `--api-version`, `SECLAI_API_VERSION` and `api-version set`. `api-version --help` and the README list what each version changes: `agents runs cancel` and `email inbound cancel-queued` end runs `cancelled` instead of `failed`; `agents examples list` ranks entries by how well they match `--query`; `agents run` is refused with a 409 for an agent whose definition fails to validate; and `alerts configs create` accepts the alert type `step_failure_continued`
+
 ## [1.9.0] - 2026-11-06
 
 ### Changed
