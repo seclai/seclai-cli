@@ -130,6 +130,32 @@ Tokens are cached in `~/.seclai/sso/cache/` and auto-refreshed when expired.
 | `--compact` | Output compact (single-line) JSON |
 | `-V, --version` | Print version |
 
+### Downloads
+
+`sources exports download`, `agents runs download-attachment` and
+`contents attachments download` all behave the same way:
+
+- Without `--output`, the file's exact bytes go to stdout as they arrive, and
+  nothing else is printed. A transfer that fails partway has already written
+  what it received; the error goes to stderr and the exit code is 1.
+- With `--output <path>`, the bytes go to a temporary file in the same
+  directory, which is renamed to `<path>` once the transfer completes, and
+  `{"saved": "<path>", "bytes": N}` is printed. A transfer that fails removes
+  the temporary file, so `<path>` is either the whole file or left as it was;
+  a process killed mid-transfer can leave the `.part` file behind. A `<path>`
+  that is a symbolic link or not a regular file (`/dev/null`, a pipe), or in a
+  directory that won't take a new file, is written directly through the path
+  instead, as through 1.9.1, so a failed transfer can leave it partial.
+- Neither way holds the file in memory.
+
+### Blank values
+
+A positional `<…Id>` and a filter such as `--status` or `--agent-id` refuse an
+empty or whitespace-only value. A shell expanding an unset variable passes
+`""`: an empty ID would fetch the whole list (`agents get ""` requests
+`GET /agents/`), and an empty filter would widen the results. Guard the flag
+rather than the value: `seclai alerts list ${STATUS:+--status "$STATUS"}`.
+
 ---
 
 ## API Versions
@@ -278,7 +304,7 @@ seclai agents run <agentId> --json '{"input":"Hi"}' --stream --timeout-ms 60000
 
 # NDJSON event stream (outputs every SSE event as a JSON line)
 seclai agents run <agentId> --json '{"input":"Hi"}' --events
-seclai agents run <agentId> --json '{"input":"Hi"}' --events --event-filter status
+seclai agents run <agentId> --json '{"input":"Hi"}' --events --event-filter init,done
 seclai agents run <agentId> --json '{"input":"Hi"}' --events --output data
 seclai agents run <agentId> --json '{"input":"Hi","include_reasoning":true}' --events   # adds stream_reasoning events
 
@@ -421,7 +447,7 @@ seclai sources exports create <sourceId>
 seclai sources exports get <sourceId> <exportId>
 seclai sources exports cancel <sourceId> <exportId>
 seclai sources exports delete <sourceId> <exportId>
-seclai sources exports download <sourceId> <exportId>
+seclai sources exports download <sourceId> <exportId> [--output <path>]
 seclai sources exports estimate <sourceId>
 ```
 
@@ -655,7 +681,9 @@ seclai models recommendations <modelId> [--require-tool-use] [--require-structur
 #### Model Playground Experiments
 
 ```bash
-seclai models experiments list [--days N] [--start-date <date>] [--end-date <date>] [--limit N] [--offset N]
+# --start-date and --end-date (YYYY-MM-DD) go together and replace --days;
+# a lone date, or both dates with --days, is refused because the API ignores it.
+seclai models experiments list [--days N | --start-date <date> --end-date <date>] [--limit N] [--offset N]
 seclai models experiments create --json '{"model_ids":["gpt-4o"],"prompt":"Compare responses"}'
 seclai models experiments get <experimentId>
 seclai models experiments cancel <experimentId>

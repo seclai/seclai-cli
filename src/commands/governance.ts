@@ -1,6 +1,15 @@
 import { Command } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
-import { run, createClient, printJson, readAiInput, withAiInputOptions, withLimitOption } from "../helpers.js";
+import {
+  createClient,
+  parseId,
+  pickDefined,
+  printJson,
+  readAiInput,
+  run,
+  withAiInputOptions,
+  withLimitOption,
+} from "../helpers.js";
 
 /** Register `governance` commands: AI-assisted generate, list, accept, decline. */
 export function register(program: Command, rt: CliRuntime): void {
@@ -15,7 +24,7 @@ export function register(program: Command, rt: CliRuntime): void {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateGovernanceAiPlan(body as any));
+        printJson(rt, await client.generateGovernanceAiPlan(body as Parameters<typeof client.generateGovernanceAiPlan>[0]));
       });
     });
 
@@ -25,18 +34,13 @@ export function register(program: Command, rt: CliRuntime): void {
   ).action(async (opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
-      printJson(
-        rt,
-        opts.limit !== undefined
-          ? await client.listGovernanceAiConversations({ limit: opts.limit })
-          : await client.listGovernanceAiConversations(),
-      );
+      printJson(rt, await client.listGovernanceAiConversations(pickDefined(opts, "limit")));
     });
   });
 
   ai.command("accept")
     .description("Accept a governance AI plan.")
-    .argument("<conversationId>", "Conversation ID.")
+    .argument("<conversationId>", "Conversation ID.", parseId)
     .action(async (conversationId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -46,7 +50,7 @@ export function register(program: Command, rt: CliRuntime): void {
 
   ai.command("decline")
     .description("Decline a governance AI plan.")
-    .argument("<conversationId>", "Conversation ID.")
+    .argument("<conversationId>", "Conversation ID.", parseId)
     .action(async (conversationId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());

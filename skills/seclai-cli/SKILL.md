@@ -138,8 +138,31 @@ version header; a future release will reject it too.
 `--json '{"user_input":"<text>"}'`.
 
 **Pagination.** List commands take `--page <n>` and `--limit <n>`; some add
-`--sort <field>` and `--order asc|desc`. A few endpoints paginate by offset
+`--sort <field>` and `--order asc|desc` (anything else is refused). A few endpoints paginate by offset
 instead and take `--limit` / `--offset`.
+
+**Downloads.** `sources exports download`, `agents runs download-attachment`
+and `contents attachments download` all behave the same way:
+
+- Without `--output`, the file's exact bytes go to stdout as they arrive, and
+  nothing else is printed. Redirect or pipe them; don't let them hit the
+  terminal. A transfer that fails partway has already written what it received;
+  the error goes to stderr and the exit code is 1.
+- With `--output <path>`, the bytes go to a temporary file in the same
+  directory, which is renamed to `<path>` once the transfer completes, and
+  `{"saved": "<path>", "bytes": N}` is printed. A transfer that fails removes
+  the temporary file, so `<path>` is either the whole file or left as it was;
+  a process killed mid-transfer can leave the `.part` file behind. A `<path>`
+  that is a symbolic link or not a regular file (`/dev/null`, a pipe), or in a
+  directory that won't take a new file, is written directly through the path
+  instead, as through 1.9.1, so a failed transfer can leave it partial.
+- Neither way holds the file in memory, so a large export is fine.
+
+**Blank values.** A positional `<…Id>` and a filter such as `--status` or
+`--agent-id` refuse an empty or whitespace-only value, since a shell expanding
+an unset variable passes `""`, and an empty filter would widen the results or
+an empty ID would fetch the whole list. Guard the flag rather than the value:
+`seclai alerts list ${STATUS:+--status "$STATUS"}`.
 
 **Uploads.** Upload commands take `--file <path>`, plus optional `--title`,
 `--metadata '{"k":"v"}'`, `--metadata-file`, `--file-name` and `--mime-type`.

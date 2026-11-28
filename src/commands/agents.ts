@@ -1,25 +1,80 @@
-import { Command } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
+import type { AgentRunEvent } from "@seclai/sdk";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
 import {
-  run,
-  createClient,
-  printJson,
-  readJsonInput,
-  readJsonObjectInput,
-  readAiInput,
-  withAiInputOptions,
-  listOpts,
-  withOffsetListOptions,
-  offsetListOpts,
-  parseNumber,
-  parseFilter,
-  toPagedEnvelope,
-  warnDeprecated,
-  writeDownload,
-  buildUploadOpts,
+  DOWNLOAD_OUTPUT_HELP,
   FILE_NAME_HELP,
   MIME_TYPE_HELP,
+  assertOutputPath,
+  buildUploadOpts,
+  createClient,
+  parseFilter,
+  parseId,
+  parseNumber,
+  pickDefined,
+  printJson,
+  readAiInput,
+  readJsonInput,
+  readJsonObjectInput,
+  run,
+  toPagedEnvelope,
+  warnDeprecated,
+  withAiInputOptions,
+  withJsonInputOptions,
+  withOffsetListOptions,
+  withPageListOptions,
+  writeDownload,
 } from "../helpers.js";
+
+/** The events whose data carries the run's `status`. */
+const STATUS_EVENTS = new Set(["init", "status", "result", "done"]);
+
+/** The streamed-text events, and the data field that holds their text. */
+const TEXT_FIELDS: Readonly<Record<string, string>> = {
+  stream_token: "token",
+  stream_reasoning: "text",
+  stream_commentary: "text",
+};
+
+/**
+ * One line for `agents run --events --output status`: the event's name, then
+ * the run's status for `init`, `status`, `result` and `done`, the message for
+ * `error`, or the first 60 characters of the text, as JSON, for `stream_token`,
+ * `stream_reasoning` and `stream_commentary`. Any other event prints its name.
+ */
+export function eventStatusLine(event: AgentRunEvent): string {
+  const data =
+    typeof event.data === "object" && event.data !== null ? (event.data as Record<string, unknown>) : {};
+  const textField = TEXT_FIELDS[event.event];
+  const text = textField !== undefined ? data[textField] : undefined;
+  let detail: string | undefined;
+  if (STATUS_EVENTS.has(event.event) && typeof data.status === "string") {
+    detail = data.status;
+  } else if (event.event === "error" && typeof data.error === "string") {
+    detail = data.error;
+  } else if (typeof text === "string") {
+    // Cut by code point, so an emoji or other astral character is never split.
+    const chars = Array.from(text);
+    detail = JSON.stringify(chars.length > 60 ? `${chars.slice(0, 60).join("")}…` : text);
+  }
+  return detail === undefined ? event.event : `${event.event}: ${detail}`;
+}
+
+/**
+ * Argument parser for `--event-filter`: a comma-separated list of event names.
+ * Blank entries are dropped, and a list with no name left is refused, since it
+ * would match no event and print nothing.
+ */
+function parseEventNames(value: string): string[] {
+  const names = value
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (names.length === 0) {
+    throw new InvalidArgumentError("Expected one or more event names, separated by commas.");
+  }
+  return names;
+}
 
 /** Register `agents` commands: CRUD, run (basic/stream/events/poll), runs, definition, export, input uploads, AI assistant. */
 export function register(program: Command, rt: CliRuntime): void {
@@ -29,38 +84,34 @@ export function register(program: Command, rt: CliRuntime): void {
 
   // --- CRUD ---
 
-  agents
+  withPageListOptions(agents
     .command("list")
-    .description("List agents.")
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
+    .description("List agents."))
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        printJson(rt, await client.listAgents(listOpts(opts)));
+        printJson(rt, await client.listAgents(pickDefined(opts, "page", "limit")));
       });
     });
 
-  agents
+  withJsonInputOptions(agents
     .command("create")
     .description(
       "Create a new agent. To start from the gallery, pass an entry's key from 'agents examples list' " +
         "as agent_template, with resource_bindings or create_missing_resources for the resources it needs.",
-    )
-    .option("--json <json>", "Inline JSON body. Use '-' for stdin.")
-    .option("--json-file <path>", "JSON file path. Use '-' for stdin.")
+    ))
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.createAgent(body as any));
+        printJson(rt, await client.createAgent(body as Parameters<typeof client.createAgent>[0]));
       });
     });
 
   agents
     .command("get")
     .description("Get an agent by ID.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -68,24 +119,22 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  agents
+  withJsonInputOptions(agents
     .command("update")
     .description("Update an agent.")
-    .argument("<agentId>", "Agent ID.")
-    .option("--json <json>", "Inline JSON body.")
-    .option("--json-file <path>", "JSON file path.")
+    .argument("<agentId>", "Agent ID.", parseId))
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.updateAgent(agentId, body as any));
+        printJson(rt, await client.updateAgent(agentId, body as Parameters<typeof client.updateAgent>[1]));
       });
     });
 
   agents
     .command("delete")
     .description("Delete an agent.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -97,7 +146,7 @@ export function register(program: Command, rt: CliRuntime): void {
   agents
     .command("disable")
     .description("Pause an agent across every trigger path (API, schedule, email, sub-agent calls).")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -108,7 +157,7 @@ export function register(program: Command, rt: CliRuntime): void {
   agents
     .command("enable")
     .description("Resume a paused agent.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -119,7 +168,7 @@ export function register(program: Command, rt: CliRuntime): void {
   agents
     .command("callers")
     .description("List the live agents that call this agent via a call_agent step.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -131,14 +180,12 @@ export function register(program: Command, rt: CliRuntime): void {
 
   const examples = agents.command("examples").description("The agent gallery: ready-made agents to create from.");
 
-  examples
+  withPageListOptions(examples
     .command("list")
     .description(
       "List agent gallery entries. Pass an entry's key as agent_template to 'agents create'; " +
         "its resources say what to bind in resource_bindings.",
-    )
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
+    ))
     .option(
       "--query <text>",
       "What the agent should do; entries are ranked by how well they match it. Below API version 2026-11-09, words every matching entry must contain.",
@@ -148,10 +195,7 @@ export function register(program: Command, rt: CliRuntime): void {
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listAgentExamples>[0] = listOpts(opts);
-        if (opts.query !== undefined) o.query = opts.query;
-        if (opts.useCase !== undefined) o.useCase = opts.useCase;
-        printJson(rt, await client.listAgentExamples(o));
+        printJson(rt, await client.listAgentExamples(pickDefined(opts, "page", "limit", "query", "useCase")));
       });
     });
 
@@ -159,13 +203,11 @@ export function register(program: Command, rt: CliRuntime): void {
 
   const triggers = agents.command("triggers").description("Agent trigger configuration.");
 
-  triggers
+  withJsonInputOptions(triggers
     .command("email-config")
     .description("Set the alias, sender allowlist, and inbound-handling flags on an EMAIL_RECEIVED trigger.")
-    .argument("<agentId>", "Agent ID.")
-    .argument("<triggerId>", "Trigger ID.")
-    .option("--json <json>", "Config body JSON. Use '-' for stdin.")
-    .option("--json-file <path>", "Config body JSON file. Use '-' for stdin.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<triggerId>", "Trigger ID.", parseId), "Config body")
     .action(async (agentId: string, triggerId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -181,7 +223,7 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  triggers
+  withJsonInputOptions(triggers
     .command("slack-config")
     .description(
       "Configure a SLACK_COMMAND trigger: mcp_client_id (the Slack connection), alias (the name people type after " +
@@ -189,10 +231,8 @@ export function register(program: Command, rt: CliRuntime): void {
         "Omitted fields are left unchanged. input is ignored by the API: a Slack run's input is the text after " +
         "/seclai <alias>, or the message the shortcut was used on.",
     )
-    .argument("<agentId>", "Agent ID.")
-    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.")
-    .option("--json <json>", "Config body JSON. Use '-' for stdin.")
-    .option("--json-file <path>", "Config body JSON file. Use '-' for stdin.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId), "Config body")
     .action(async (agentId: string, triggerId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -208,17 +248,15 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  triggers
+  withJsonInputOptions(triggers
     .command("accepted-attachments")
     .description(
       "Replace the named input attachments a dynamic_input or email_received trigger accepts. " +
         "Each slot in accepted_attachments takes name, label, content_types, min (default 0) and max; " +
         "set accepted_attachments to null to accept any files.",
     )
-    .argument("<agentId>", "Agent ID.")
-    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.")
-    .option("--json <json>", "Accepted attachments JSON. Use '-' for stdin.")
-    .option("--json-file <path>", "Accepted attachments JSON file. Use '-' for stdin.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId), "Accepted attachments")
     .action(async (agentId: string, triggerId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -241,8 +279,8 @@ export function register(program: Command, rt: CliRuntime): void {
   metadataKeys
     .command("get")
     .description("Get the run metadata keys a trigger declares.")
-    .argument("<agentId>", "Agent ID.")
-    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId)
     .action(async (agentId: string, triggerId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -250,17 +288,15 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  metadataKeys
+  withJsonInputOptions(metadataKeys
     .command("set")
     .description(
       "Replace the run metadata keys a trigger declares. The body is {\"metadata_keys\": [{key, origin, required}]}; " +
         "required defaults to false. It replaces the whole declaration, so a key left out is no longer declared. " +
         "A run whose metadata sends a custom key the trigger does not declare, or lacks a required one, is refused.",
     )
-    .argument("<agentId>", "Agent ID.")
-    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.")
-    .option("--json <json>", "Metadata keys JSON. Use '-' for stdin.")
-    .option("--json-file <path>", "Metadata keys JSON file. Use '-' for stdin.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId), "Metadata keys")
     .action(async (agentId: string, triggerId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -278,16 +314,21 @@ export function register(program: Command, rt: CliRuntime): void {
 
   // --- Run ---
 
-  agents
+  withJsonInputOptions(agents
     .command("run")
     .description("Run an agent. Use --stream/--events/--poll for different modes.")
-    .argument("<agentId>", "Agent ID.")
-    .option("--json <json>", "Inline JSON body. Use '-' for stdin.")
-    .option("--json-file <path>", "JSON file path. Use '-' for stdin.")
+    .argument("<agentId>", "Agent ID.", parseId))
     .option("--stream", "Stream and print final result when done.")
     .option("--events", "Stream SSE events as newline-delimited JSON.")
-    .option("--event-filter <types>", "Comma-separated event types to show (with --events).")
-    .option("--output <mode>", "Output mode: 'full' prints entire event, 'data' prints only the data field, 'status' prints a one-line summary.", "full")
+    .option("--event-filter <types>", "Comma-separated event names to show (with --events).", parseEventNames)
+    .addOption(
+      new Option(
+        "--output <mode>",
+        "Output mode: 'full' prints entire event, 'data' prints only the data field, 'status' prints one line per event: its name, then the run's status, an error's message or the start of streamed text.",
+      )
+        .choices(["full", "data", "status"])
+        .default("full"),
+    )
     .option("--poll", "Poll until completion instead of streaming.")
     .option("--poll-interval-ms <n>", "Poll interval in ms (with --poll).", parseNumber)
     .option("--timeout-ms <n>", "Client-side timeout in ms.", parseNumber)
@@ -310,24 +351,23 @@ export function register(program: Command, rt: CliRuntime): void {
 
         if (opts.events) {
           // Stream SSE events as NDJSON
-          const filterSet = opts.eventFilter
-            ? new Set(opts.eventFilter.split(",").map((s: string) => s.trim()))
-            : undefined;
+          const filterSet = opts.eventFilter !== undefined ? new Set<string>(opts.eventFilter) : undefined;
 
           const stream = client.runStreamingAgent(
             agentId,
-            body as any,
-            opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : undefined
+            body as Parameters<typeof client.runStreamingAgent>[1],
+            pickDefined(opts, "timeoutMs"),
           );
 
           for await (const event of stream) {
-            if (filterSet && !filterSet.has((event as any).type ?? "")) continue;
+            // The SDK names an event's type `event`. This read `type`, which no
+            // event has, so any --event-filter dropped every event.
+            if (filterSet && !filterSet.has(event.event)) continue;
 
             if (opts.output === "data") {
-              rt.writeOut(JSON.stringify((event as any).data ?? event) + "\n");
+              rt.writeOut(JSON.stringify(event.data ?? event) + "\n");
             } else if (opts.output === "status") {
-              const e = event as any;
-              rt.writeOut(`${e.type ?? "event"}: ${e.status ?? JSON.stringify(e.data ?? e)}\n`);
+              rt.writeOut(`${eventStatusLine(event)}\n`);
             } else {
               rt.writeOut(JSON.stringify(event) + "\n");
             }
@@ -336,32 +376,39 @@ export function register(program: Command, rt: CliRuntime): void {
         }
 
         if (opts.poll) {
-          const pollOpts: Record<string, unknown> = {};
-          if (opts.pollIntervalMs !== undefined) pollOpts.pollIntervalMs = opts.pollIntervalMs;
-          if (opts.timeoutMs !== undefined) pollOpts.timeoutMs = opts.timeoutMs;
-          if (opts.includeStepOutputs) pollOpts.includeStepOutputs = true;
-          if (opts.returnOnResult) pollOpts.returnOnResult = true;
-          printJson(rt, await client.runAgentAndPoll(agentId, body as any, pollOpts as any));
-          return;
-        }
-
-        if (opts.stream) {
-          const streamOpts: Parameters<typeof client.runStreamingAgentAndWait>[2] = {};
-          if (opts.timeoutMs !== undefined) streamOpts.timeoutMs = opts.timeoutMs;
-          if (opts.returnOnResult) streamOpts.returnOnResult = true;
-          if (opts.throwOnIncomplete) streamOpts.throwOnIncomplete = true;
+          const pollOpts: Parameters<typeof client.runAgentAndPoll>[2] = pickDefined(
+            opts,
+            "pollIntervalMs",
+            "timeoutMs",
+            "includeStepOutputs",
+            "returnOnResult",
+          );
           printJson(
             rt,
-            await client.runStreamingAgentAndWait(
-              agentId,
-              body as any,
-              Object.keys(streamOpts).length > 0 ? streamOpts : undefined
-            )
+            await client.runAgentAndPoll(agentId, body as Parameters<typeof client.runAgentAndPoll>[1], pollOpts),
           );
           return;
         }
 
-        printJson(rt, await client.runAgent(agentId, body as any));
+        if (opts.stream) {
+          const streamOpts: Parameters<typeof client.runStreamingAgentAndWait>[2] = pickDefined(
+            opts,
+            "timeoutMs",
+            "returnOnResult",
+            "throwOnIncomplete",
+          );
+          printJson(
+            rt,
+            await client.runStreamingAgentAndWait(
+              agentId,
+              body as Parameters<typeof client.runStreamingAgentAndWait>[1],
+              streamOpts,
+            ),
+          );
+          return;
+        }
+
+        printJson(rt, await client.runAgent(agentId, body as Parameters<typeof client.runAgent>[1]));
       });
     });
 
@@ -369,26 +416,26 @@ export function register(program: Command, rt: CliRuntime): void {
 
   const runs = agents.command("runs").description("Manage agent runs.");
 
-  runs
+  withPageListOptions(runs
     .command("list")
     .description("List runs for an agent.")
-    .argument("<agentId>", "Agent ID.")
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
-    .option("--status <status>", "Filter by run status (e.g. queued, processing, completed, failed, cancelled).")
+    .argument("<agentId>", "Agent ID.", parseId))
+    .option(
+      "--status <status>",
+      "Filter by run status (e.g. queued, processing, completed, failed, cancelled).",
+      parseFilter,
+    )
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Record<string, unknown> = listOpts(opts);
-        if (opts.status) o.status = opts.status;
-        printJson(rt, await client.listAgentRuns(agentId, o));
+        printJson(rt, await client.listAgentRuns(agentId, pickDefined(opts, "page", "limit", "status")));
       });
     });
 
   runs
     .command("get")
     .description("Get a specific run.")
-    .argument("<runId>", "Run ID.")
+    .argument("<runId>", "Run ID.", parseId)
     .option("--include-step-outputs", "Include step-level outputs.")
     .action(async (runId: string, opts) => {
       await run(rt, async () => {
@@ -403,7 +450,7 @@ export function register(program: Command, rt: CliRuntime): void {
   runs
     .command("delete")
     .description("Deprecated alias for 'runs cancel'. The API has no delete-a-run operation.")
-    .argument("<runId>", "Run ID.")
+    .argument("<runId>", "Run ID.", parseId)
     .action(async (runId: string) => {
       await run(rt, async () => {
         // This never deleted anything: it called the cancel endpoint all along,
@@ -431,7 +478,7 @@ export function register(program: Command, rt: CliRuntime): void {
   runs
     .command("cancel")
     .description("Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent's call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result.")
-    .argument("<runId>", "Run ID.")
+    .argument("<runId>", "Run ID.", parseId)
     .action(async (runId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -439,16 +486,14 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  runs
+  withJsonInputOptions(runs
     .command("search")
-    .description("Search agent runs.")
-    .option("--json <json>", "Search body JSON.")
-    .option("--json-file <path>", "Search body JSON file.")
+    .description("Search agent runs."), "Search body")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.searchAgentRuns(body as any));
+        printJson(rt, await client.searchAgentRuns(body as Parameters<typeof client.searchAgentRuns>[0]));
       });
     });
 
@@ -463,29 +508,30 @@ export function register(program: Command, rt: CliRuntime): void {
         "returns the whole (empty) file; a range starting at or past the end of a non-empty file fails with " +
         "status 416, and the error's content-range line (bytes */<size>) gives the file's size.",
     )
-    .argument("<runId>", "Run ID.")
-    .argument("<attachmentId>", "Attachment ID: an attachments entry's id, or the storage key.")
+    .argument("<runId>", "Run ID.", parseId)
+    .argument("<attachmentId>", "Attachment ID: an attachments entry's id, or the storage key.", parseId)
     .option("--download-name <name>", "Filename hint for the download disposition.")
     .option("--range-start <n>", "First byte to download (zero-based).", parseNumber)
     .option("--range-end <n>", "Last byte to download, inclusive (with --range-start).", parseNumber)
     .option("--range-suffix <n>", "Download the last N bytes of the file.", parseNumber)
     .option(
       "--output <path>",
-      "Write the attachment bytes to this file. If omitted, raw bytes are written to stdout. " +
+      `${DOWNLOAD_OUTPUT_HELP} ` +
         "With a range, the summary printed also gives the response status (206 for a range of a non-empty file, 200 with the whole file when it is empty) " +
         "and its content_range.",
     )
     .action(async (runId: string, attachmentId: string, opts) => {
       await run(rt, async () => {
-        if (opts.output === "") {
-          throw new Error("--output was given an empty value. Pass a path, or omit the flag to write to stdout.");
-        }
+        assertOutputPath(opts.output);
         const client = createClient(program.opts<GlobalOptions>());
-        const dlOpts: NonNullable<Parameters<typeof client.downloadAgentRunAttachment>[2]> = {};
+        const dlOpts: NonNullable<Parameters<typeof client.downloadAgentRunAttachment>[2]> = pickDefined(
+          opts,
+          "rangeStart",
+          "rangeEnd",
+          "rangeSuffix",
+        );
+        // Truthiness kept as released: an empty hint only means no hint.
         if (opts.downloadName) dlOpts.downloadName = opts.downloadName;
-        if (opts.rangeStart !== undefined) dlOpts.rangeStart = opts.rangeStart;
-        if (opts.rangeEnd !== undefined) dlOpts.rangeEnd = opts.rangeEnd;
-        if (opts.rangeSuffix !== undefined) dlOpts.rangeSuffix = opts.rangeSuffix;
         const ranged =
           opts.rangeStart !== undefined || opts.rangeEnd !== undefined || opts.rangeSuffix !== undefined;
         const res = await client.downloadAgentRunAttachment(runId, attachmentId, dlOpts);
@@ -505,7 +551,7 @@ export function register(program: Command, rt: CliRuntime): void {
   def
     .command("get")
     .description("Get agent definition.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -513,17 +559,15 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  def
+  withJsonInputOptions(def
     .command("update")
     .description("Update agent definition.")
-    .argument("<agentId>", "Agent ID.")
-    .option("--json <json>", "Definition JSON body.")
-    .option("--json-file <path>", "Definition JSON file.")
+    .argument("<agentId>", "Agent ID.", parseId), "Definition body")
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.updateAgentDefinition(agentId, body as any));
+        printJson(rt, await client.updateAgentDefinition(agentId, body as Parameters<typeof client.updateAgentDefinition>[1]));
       });
     });
 
@@ -532,7 +576,7 @@ export function register(program: Command, rt: CliRuntime): void {
   agents
     .command("export")
     .description("Export an agent definition as a portable JSON snapshot.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .option("--no-download", "Omit Content-Disposition header (inline response).")
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
@@ -541,21 +585,19 @@ export function register(program: Command, rt: CliRuntime): void {
       });
     });
 
-  agents
+  withJsonInputOptions(agents
     .command("preview-import")
     .description(
       "Validate an agent_definition payload without creating any agent. " +
         "Reports step/schedule/alert/criteria/policy counts and any unresolved_refs " +
         "(workflow refs to KBs, memory banks, source connections, or sub-agents " +
         "that don't exist in this account).",
-    )
-    .option("--json <json>", "Inline JSON body ({ agent_definition: ... }). Use '-' for stdin.")
-    .option("--json-file <path>", "JSON file path. Use '-' for stdin.")
+    ), "Import body ({ agent_definition: ... })")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        printJson(rt, await client.previewImportAgent(body as any));
+        printJson(rt, await client.previewImportAgent(body as Parameters<typeof client.previewImportAgent>[0]));
       });
     });
 
@@ -564,7 +606,7 @@ export function register(program: Command, rt: CliRuntime): void {
   agents
     .command("upload-input")
     .description("Upload a file as agent input.")
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .requiredOption("--file <path>", "File to upload.")
     .option("--file-name <name>", FILE_NAME_HELP, parseFilter)
     .option("--mime-type <type>", MIME_TYPE_HELP, parseFilter)
@@ -579,8 +621,8 @@ export function register(program: Command, rt: CliRuntime): void {
   agents
     .command("input-status")
     .description("Check agent input upload status.")
-    .argument("<agentId>", "Agent ID.")
-    .argument("<uploadId>", "Upload ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<uploadId>", "Upload ID.", parseId)
     .action(async (agentId: string, uploadId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -595,7 +637,7 @@ export function register(program: Command, rt: CliRuntime): void {
         "Call before staging uploads: requires_uploads reports whether the agent accepts files, " +
         "and the agent block lists the exact names / indexes / patterns a run-time batch must satisfy.",
     )
-    .argument("<agentId>", "Agent ID.")
+    .argument("<agentId>", "Agent ID.", parseId)
     .action(async (agentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -610,24 +652,24 @@ export function register(program: Command, rt: CliRuntime): void {
   withAiInputOptions(
     ai.command("gen-steps")
       .description("Generate agent steps via AI.")
-      .argument("<agentId>", "Agent ID.")
+      .argument("<agentId>", "Agent ID.", parseId)
   ).action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateAgentSteps(agentId, body as any));
+        printJson(rt, await client.generateAgentSteps(agentId, body as Parameters<typeof client.generateAgentSteps>[1]));
       });
     });
 
   withAiInputOptions(
     ai.command("step-config")
       .description("Generate step config via AI.")
-      .argument("<agentId>", "Agent ID.")
+      .argument("<agentId>", "Agent ID.", parseId)
   ).action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readAiInput(rt, opts);
-        printJson(rt, await client.generateStepConfig(agentId, body as any));
+        printJson(rt, await client.generateStepConfig(agentId, body as Parameters<typeof client.generateStepConfig>[1]));
       });
     });
 
@@ -635,48 +677,43 @@ export function register(program: Command, rt: CliRuntime): void {
     ai
       .command("history")
       .description("Get agent AI conversation history for one step type.")
-      .argument("<agentId>", "Agent ID.")
+      .argument("<agentId>", "Agent ID.", parseId)
       .requiredOption(
         "--step-type <type>",
         "Step type to read history for (e.g. llm). Required by the API.",
       )
-      .option("--step-id <id>", "Restrict to a single step."),
+      .option("--step-id <id>", "Restrict to a single step.", parseFilter),
   ).action(async (agentId: string, opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
       const o: Parameters<typeof client.getAgentAiConversationHistory>[1] = {
-        ...offsetListOpts(opts),
+        ...pickDefined(opts, "limit", "offset", "stepId"),
         stepType: opts.stepType,
       };
-      if (opts.stepId !== undefined) o.stepId = opts.stepId;
       printJson(rt, await client.getAgentAiConversationHistory(agentId, o));
     });
   });
 
-  ai.command("mark")
+  withJsonInputOptions(ai.command("mark")
     .description("Mark an AI suggestion (accept/reject).")
-    .argument("<agentId>", "Agent ID.")
-    .argument("<conversationId>", "Conversation ID.")
-    .option("--json <json>", "Mark body JSON.")
-    .option("--json-file <path>", "Mark body JSON file.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<conversationId>", "Conversation ID.", parseId), "Mark body")
     .action(async (agentId: string, conversationId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
-        await client.markAgentAiSuggestion(agentId, conversationId, body as any);
+        await client.markAgentAiSuggestion(agentId, conversationId, body as Parameters<typeof client.markAgentAiSuggestion>[2]);
         printJson(rt, { ok: true });
       });
     });
 
   // --- Run eval results (under runs) ---
 
-  runs
+  withPageListOptions(runs
     .command("eval-results")
     .description("List evaluation results for a run.")
-    .argument("<agentId>", "Agent ID.")
-    .argument("<runId>", "Run ID.")
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<runId>", "Run ID.", parseId))
     .option(
       "--paged",
       "Wrap the results in {data: [...]}, the shape this endpoint moves to from --api-version 2026-07-27.",
@@ -684,7 +721,7 @@ export function register(program: Command, rt: CliRuntime): void {
     .action(async (agentId: string, runId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const res = await client.listRunEvaluationResults(agentId, runId, listOpts(opts));
+        const res = await client.listRunEvaluationResults(agentId, runId, pickDefined(opts, "page", "limit"));
         printJson(rt, opts.paged ? toPagedEnvelope(res) : res);
       });
     });

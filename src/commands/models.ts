@@ -1,17 +1,20 @@
 import { Command } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
 import {
-  run,
+  assertPairedDateRange,
   createClient,
-  printJson,
-  listOpts,
-  withJsonInputOptions,
-  readJsonInput,
-  withOffsetListOptions,
-  offsetListOpts,
-  parseNumber,
   parseFilter,
+  parseId,
+  parseNumber,
+  pickDefined,
+  printJson,
+  readJsonInput,
+  run,
   toPagedEnvelope,
+  withDateRangeOptions,
+  withJsonInputOptions,
+  withOffsetListOptions,
+  withPageListOptions,
 } from "../helpers.js";
 
 /**
@@ -35,21 +38,35 @@ export function register(program: Command, rt: CliRuntime): void {
   models
     .command("list")
     .description("List models grouped by provider.")
-    .option("--provider <provider>", "Filter by provider name.")
+    .option("--provider <provider>", "Filter by provider name.", parseFilter)
     .option("--supports-tool-use", "Only models that support tool use.")
     .option("--supports-thinking", "Only models that support thinking.")
-    .option("--supports-input-media <media>", "Only models accepting this input modality (e.g. image, audio).")
-    .option("--supports-output-media <media>", "Only models producing this output modality (e.g. image, video).")
+    .option(
+      "--supports-input-media <media>",
+      "Only models accepting this input modality (e.g. image, audio).",
+      parseFilter,
+    )
+    .option(
+      "--supports-output-media <media>",
+      "Only models producing this output modality (e.g. image, video).",
+      parseFilter,
+    )
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listModels>[0] = {};
-        if (opts.provider !== undefined) o.provider = opts.provider;
-        if (opts.supportsToolUse !== undefined) o.supportsToolUse = opts.supportsToolUse;
-        if (opts.supportsThinking !== undefined) o.supportsThinking = opts.supportsThinking;
-        if (opts.supportsInputMedia !== undefined) o.supportsInputMedia = opts.supportsInputMedia;
-        if (opts.supportsOutputMedia !== undefined) o.supportsOutputMedia = opts.supportsOutputMedia;
-        printJson(rt, await client.listModels(o));
+        printJson(
+          rt,
+          await client.listModels(
+            pickDefined(
+              opts,
+              "provider",
+              "supportsToolUse",
+              "supportsThinking",
+              "supportsInputMedia",
+              "supportsOutputMedia",
+            ),
+          ),
+        );
       });
     });
 
@@ -74,14 +91,19 @@ export function register(program: Command, rt: CliRuntime): void {
     .option(
       "--supports-input-media <media>",
       "Only embedders that can index this input: text, image, video, audio, or a full MIME type.",
+      parseFilter,
     )
     .option("--paged", pagedHelp)
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listEmbeddingModels>[0] = {};
-        if (opts.supportsInputMedia !== undefined) o.supportsInputMedia = opts.supportsInputMedia;
-        printJson(rt, modelListOutput(await client.listEmbeddingModels(o), Boolean(opts.paged)));
+        printJson(
+          rt,
+          modelListOutput(
+            await client.listEmbeddingModels(pickDefined(opts, "supportsInputMedia")),
+            Boolean(opts.paged),
+          ),
+        );
       });
     });
 
@@ -99,7 +121,7 @@ export function register(program: Command, rt: CliRuntime): void {
   models
     .command("get")
     .description("Get full details for a specific model.")
-    .argument("<modelId>", "Model ID.")
+    .argument("<modelId>", "Model ID.", parseId)
     .action(async (modelId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -109,11 +131,9 @@ export function register(program: Command, rt: CliRuntime): void {
 
   const alerts = models.command("alerts").description("Model alerts.");
 
-  alerts
+  withPageListOptions(alerts
     .command("list")
-    .description("List model alerts.")
-    .option("--page <n>", "Page number.", parseNumber)
-    .option("--limit <n>", "Page size.", parseNumber)
+    .description("List model alerts."))
     .option("--agent-id <id>", "Keep only alerts for this agent.", parseFilter)
     .option("--unread-only", "Keep only unread alerts.")
     .option(
@@ -123,10 +143,7 @@ export function register(program: Command, rt: CliRuntime): void {
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listModelAlerts>[0] = listOpts(opts);
-        if (opts.agentId !== undefined) o.agentId = opts.agentId;
-        if (opts.unreadOnly) o.unreadOnly = true;
-        const res = await client.listModelAlerts(o);
+        const res = await client.listModelAlerts(pickDefined(opts, "page", "limit", "agentId", "unreadOnly"));
         printJson(rt, opts.paged ? toPagedEnvelope(res, "alerts") : res);
       });
     });
@@ -134,7 +151,7 @@ export function register(program: Command, rt: CliRuntime): void {
   alerts
     .command("mark-read")
     .description("Mark a model alert as read.")
-    .argument("<alertId>", "Alert ID.")
+    .argument("<alertId>", "Alert ID.", parseId)
     .action(async (alertId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -167,7 +184,7 @@ export function register(program: Command, rt: CliRuntime): void {
   models
     .command("recommendations")
     .description("Get model recommendations.")
-    .argument("<modelId>", "Model ID.")
+    .argument("<modelId>", "Model ID.", parseId)
     .option("--require-tool-use", "Only models that support tool use.")
     .option("--require-structured-output", "Only models that support structured output.")
     .option("--require-thinking", "Only models that support thinking.")
@@ -176,17 +193,19 @@ export function register(program: Command, rt: CliRuntime): void {
     .action(async (modelId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: NonNullable<Parameters<typeof client.getModelRecommendations>[1]> = {};
-        if (opts.requireToolUse) o.requireToolUse = true;
-        if (opts.requireStructuredOutput) o.requireStructuredOutput = true;
-        if (opts.requireThinking) o.requireThinking = true;
-        if (opts.minContextTokens !== undefined) o.minContextTokens = opts.minContextTokens;
-        if (opts.minOutputTokens !== undefined) o.minOutputTokens = opts.minOutputTokens;
         printJson(
           rt,
-          Object.keys(o).length > 0
-            ? await client.getModelRecommendations(modelId, o)
-            : await client.getModelRecommendations(modelId),
+          await client.getModelRecommendations(
+            modelId,
+            pickDefined(
+              opts,
+              "requireToolUse",
+              "requireStructuredOutput",
+              "requireThinking",
+              "minContextTokens",
+              "minOutputTokens",
+            ),
+          ),
         );
       });
     });
@@ -195,21 +214,22 @@ export function register(program: Command, rt: CliRuntime): void {
 
   const experiments = models.command("experiments").description("Model playground experiments.");
 
-  withOffsetListOptions(
-    experiments
-      .command("list")
-      .description("List model playground experiments.")
-      .option("--days <n>", "Filter to last N days.", parseNumber)
-      .option("--start-date <date>", "Start date (ISO 8601).")
-      .option("--end-date <date>", "End date (ISO 8601)."),
+  withDateRangeOptions(
+    withOffsetListOptions(
+      experiments
+        .command("list")
+        .description(
+          "List model playground experiments. --start-date and --end-date together replace --days; " +
+            "either one alone is refused, because the API would ignore it, and so are both with --days, " +
+            "because the API would ignore --days.",
+        ),
+    ),
   ).action(async (opts) => {
     await run(rt, async () => {
+      // The API reads the dates only as a pair, and then ignores `days`.
+      assertPairedDateRange(opts);
       const client = createClient(program.opts<GlobalOptions>());
-      const o: Parameters<typeof client.listExperiments>[0] = offsetListOpts(opts);
-      if (opts.days !== undefined) o.days = opts.days;
-      if (opts.startDate !== undefined) o.startDate = opts.startDate;
-      if (opts.endDate !== undefined) o.endDate = opts.endDate;
-      printJson(rt, await client.listExperiments(o));
+      printJson(rt, await client.listExperiments(pickDefined(opts, "limit", "offset", "days", "startDate", "endDate")));
     });
   });
 
@@ -227,7 +247,7 @@ export function register(program: Command, rt: CliRuntime): void {
   experiments
     .command("get")
     .description("Get a model playground experiment by ID.")
-    .argument("<experimentId>", "Experiment ID.")
+    .argument("<experimentId>", "Experiment ID.", parseId)
     .action(async (experimentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -238,7 +258,7 @@ export function register(program: Command, rt: CliRuntime): void {
   experiments
     .command("cancel")
     .description("Cancel a running model playground experiment.")
-    .argument("<experimentId>", "Experiment ID.")
+    .argument("<experimentId>", "Experiment ID.", parseId)
     .action(async (experimentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -249,7 +269,7 @@ export function register(program: Command, rt: CliRuntime): void {
   experiments
     .command("delete")
     .description("Soft-delete a model playground experiment (preserves audit history).")
-    .argument("<experimentId>", "Experiment ID.")
+    .argument("<experimentId>", "Experiment ID.", parseId)
     .action(async (experimentId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());

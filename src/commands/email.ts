@@ -1,12 +1,14 @@
 import { Argument, Command, Option } from "commander";
 import type { CliRuntime, GlobalOptions } from "../helpers.js";
 import {
-  run,
   createClient,
-  printJson,
-  withOffsetListOptions,
-  offsetListOpts,
+  parseFilter,
+  parseId,
   parseNumber,
+  pickDefined,
+  printJson,
+  run,
+  withOffsetListOptions,
 } from "../helpers.js";
 
 /** Register `email` commands: sending domains, inbound blocklist, inbound health, and agent opt-outs. */
@@ -54,7 +56,7 @@ export function register(program: Command, rt: CliRuntime): void {
   domains
     .command("remove")
     .description("Remove a domain and tear down its sending identity and inbound routing.")
-    .argument("<domainId>", "Domain ID.")
+    .argument("<domainId>", "Domain ID.", parseId)
     .action(async (domainId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -65,7 +67,7 @@ export function register(program: Command, rt: CliRuntime): void {
   domains
     .command("verify")
     .description("Run a verification check on a domain immediately.")
-    .argument("<domainId>", "Domain ID.")
+    .argument("<domainId>", "Domain ID.", parseId)
     .action(async (domainId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -76,7 +78,7 @@ export function register(program: Command, rt: CliRuntime): void {
   domains
     .command("set-primary")
     .description("Promote a verified domain to the account's primary sending domain.")
-    .argument("<domainId>", "Domain ID.")
+    .argument("<domainId>", "Domain ID.", parseId)
     .action(async (domainId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -98,7 +100,7 @@ export function register(program: Command, rt: CliRuntime): void {
   domains
     .command("test-email")
     .description("Send a test message from a verified domain to the account owner.")
-    .argument("<domainId>", "Domain ID.")
+    .argument("<domainId>", "Domain ID.", parseId)
     .action(async (domainId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -109,16 +111,13 @@ export function register(program: Command, rt: CliRuntime): void {
   domains
     .command("dmarc")
     .description("Get the DMARC aggregate-report summary for a domain.")
-    .argument("<domainId>", "Domain ID.")
+    .argument("<domainId>", "Domain ID.", parseId)
     .option("--days <n>", "Reporting window in days.", parseNumber)
     .option("--top-sources <n>", "How many sending sources to include.", parseNumber)
     .action(async (domainId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.getDmarcSummary>[1] = {};
-        if (opts.days !== undefined) o.days = opts.days;
-        if (opts.topSources !== undefined) o.topSources = opts.topSources;
-        printJson(rt, await client.getDmarcSummary(domainId, o));
+        printJson(rt, await client.getDmarcSummary(domainId, pickDefined(opts, "days", "topSources")));
       });
     });
 
@@ -133,7 +132,7 @@ export function register(program: Command, rt: CliRuntime): void {
   ).action(async (opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
-      printJson(rt, await client.listBlockedEmailSenders(offsetListOpts(opts)));
+      printJson(rt, await client.listBlockedEmailSenders(pickDefined(opts, "limit", "offset")));
     });
   });
 
@@ -166,7 +165,7 @@ export function register(program: Command, rt: CliRuntime): void {
   blocked
     .command("remove")
     .description("Unblock a sender.")
-    .argument("<blockedId>", "Blocklist entry ID.")
+    .argument("<blockedId>", "Blocklist entry ID.", parseId)
     .action(async (blockedId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -211,15 +210,12 @@ export function register(program: Command, rt: CliRuntime): void {
   inbound
     .command("rejections")
     .description("List recently rejected inbound emails and why they were rejected.")
-    .option("--agent-id <id>", "Restrict to one agent.")
+    .option("--agent-id <id>", "Restrict to one agent.", parseFilter)
     .option("--limit <n>", "Maximum rejections to return.", parseNumber)
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        const o: Parameters<typeof client.listInboundEmailRejections>[0] = {};
-        if (opts.agentId !== undefined) o.agentId = opts.agentId;
-        if (opts.limit !== undefined) o.limit = opts.limit;
-        printJson(rt, await client.listInboundEmailRejections(o));
+        printJson(rt, await client.listInboundEmailRejections(pickDefined(opts, "agentId", "limit")));
       });
     });
 
@@ -251,20 +247,18 @@ export function register(program: Command, rt: CliRuntime): void {
     optouts
       .command("list")
       .description("List agent-email opt-outs.")
-      .option("--agent-id <id>", "Restrict to one agent."),
+      .option("--agent-id <id>", "Restrict to one agent.", parseFilter),
   ).action(async (opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
-      const o: Parameters<typeof client.listAgentEmailOptOuts>[0] = offsetListOpts(opts);
-      if (opts.agentId !== undefined) o.agentId = opts.agentId;
-      printJson(rt, await client.listAgentEmailOptOuts(o));
+      printJson(rt, await client.listAgentEmailOptOuts(pickDefined(opts, "limit", "offset", "agentId")));
     });
   });
 
   optouts
     .command("remove")
     .description("Remove an opt-out so the recipient can receive agent email again.")
-    .argument("<optoutId>", "Opt-out ID.")
+    .argument("<optoutId>", "Opt-out ID.", parseId)
     .action(async (optoutId: string) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());

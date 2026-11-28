@@ -1,7 +1,11 @@
-import { Command, InvalidArgumentError } from "commander";
-import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { Command, InvalidArgumentError, Option } from "commander";
+import { lstat, open, readFile, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { createWriteStream, readFileSync } from "node:fs";
+import { once } from "node:events";
+import { randomBytes } from "node:crypto";
+import { basename, dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import process from "node:process";
 
 import {
@@ -42,8 +46,12 @@ export type GlobalOptions = {
 export type CliRuntime = {
   stdin: NodeJS.ReadableStream;
   writeOut: (text: string) => void;
-  /** Write raw bytes to stdout (e.g. binary downloads). Routed through the runtime for testability. */
-  writeOutBytes: (bytes: Uint8Array) => void;
+  /**
+   * Write raw bytes to stdout (e.g. binary downloads). Routed through the runtime for testability.
+   * A download awaits the returned promise before reading the next chunk, so a slow reader
+   * holds the transfer back instead of the CLI buffering the file in memory.
+   */
+  writeOutBytes: (bytes: Uint8Array) => void | Promise<void>;
   writeErr: (text: string) => void;
   setExitCode: (code: number) => void;
   compact?: boolean;
@@ -56,8 +64,10 @@ export function defaultRuntime(): CliRuntime {
     writeOut: (text) => {
       process.stdout.write(text);
     },
-    writeOutBytes: (bytes) => {
-      process.stdout.write(bytes);
+    writeOutBytes: async (bytes) => {
+      // Wait for the pipe to drain rather than queue the whole file in memory.
+      // `once` rejects if stdout errors first, e.g. EPIPE from `| head`.
+      if (!process.stdout.write(bytes)) await once(process.stdout, "drain");
     },
     writeErr: (text) => {
       process.stderr.write(text);
@@ -347,10 +357,37 @@ export function withLimitOption(cmd: Command, description = "Page size."): Comma
 
 /**
  * Add limit/offset options, for the endpoints that paginate by offset rather
- * than by page number. Pairs with {@link offsetListOpts}.
+ * than by page number.
  */
 export function withOffsetListOptions(cmd: Command): Command {
   return withLimitOption(cmd).option("--offset <n>", "Number of items to skip.", parseNumber);
+}
+
+/** The `--order` option of the sortable listings, refusing anything but `asc` or `desc`. */
+export function orderOption(): Option {
+  return new Option("--order <asc|desc>", "Sort direction.").choices(["asc", "desc"]);
+}
+
+/** Add `--page` and `--limit`, for the endpoints that paginate by page number. */
+export function withPageListOptions(cmd: Command, limitDescription = "Page size."): Command {
+  return withLimitOption(cmd.option("--page <n>", "Page number.", parseNumber), limitDescription);
+}
+
+/**
+ * Copy the named keys of `opts` whose value is not `undefined`, for passing CLI
+ * options on to an SDK call. A flag that was not given is left out rather than
+ * sent as `undefined`, which `exactOptionalPropertyTypes` rejects.
+ */
+export function pickDefined<T extends object, K extends keyof T>(
+  opts: T,
+  ...keys: K[]
+): { [P in K]?: Exclude<T[P], undefined> } {
+  const o: { [P in K]?: Exclude<T[P], undefined> } = {};
+  for (const key of keys) {
+    const value = opts[key];
+    if (value !== undefined) o[key] = value as Exclude<T[K], undefined>;
+  }
+  return o;
 }
 
 /**
@@ -381,22 +418,15 @@ export function toPagedEnvelope(res: unknown, ...legacyKeys: string[]): unknown 
   return res;
 }
 
-/** Pick the defined limit/offset values for an offset-paginated call. */
-export function offsetListOpts(opts: { limit?: number | undefined; offset?: number | undefined }): {
-  limit?: number;
-  offset?: number;
-} {
-  const o: { limit?: number; offset?: number } = {};
-  if (opts.limit !== undefined) o.limit = opts.limit;
-  if (opts.offset !== undefined) o.offset = opts.offset;
-  return o;
-}
-
-/** Add --json / --json-file options to a command */
-export function withJsonInputOptions(cmd: Command): Command {
+/**
+ * Add `--json` / `--json-file`, read by {@link readJsonInput}. `what` names the
+ * body in the help ("Search body" gives "Search body JSON."); both options take
+ * `-` for stdin.
+ */
+export function withJsonInputOptions(cmd: Command, what?: string): Command {
   return cmd
-    .option("--json <json>", "Inline JSON body. Use '-' to read from stdin.")
-    .option("--json-file <path>", "Path to JSON file. Use '-' to read from stdin.");
+    .option("--json <json>", `${what ? `${what} JSON` : "Inline JSON body"}. Use '-' to read from stdin.`)
+    .option("--json-file <path>", `${what ? `${what} JSON file` : "Path to JSON file"}. Use '-' to read from stdin.`);
 }
 
 /** Help for the --file-name option of every upload command. */
@@ -469,21 +499,6 @@ export async function buildUploadOpts(
   return result;
 }
 
-/** Pick defined values from opts for list calls */
-export function listOpts(opts: {
-  page?: number | undefined;
-  limit?: number | undefined;
-  sort?: string | undefined;
-  order?: string | undefined;
-}): Record<string, unknown> {
-  const o: Record<string, unknown> = {};
-  if (opts.page !== undefined) o.page = opts.page;
-  if (opts.limit !== undefined) o.limit = opts.limit;
-  if (opts.sort !== undefined) o.sort = opts.sort;
-  if (opts.order !== undefined) o.order = opts.order;
-  return o;
-}
-
 /** Signature for a command module's `register` function. */
 export type RegisterFn = (program: Command, rt: CliRuntime) => void;
 
@@ -491,8 +506,8 @@ export type RegisterFn = (program: Command, rt: CliRuntime) => void;
 export function withAiInputOptions(cmd: Command): Command {
   return cmd
     .option("--user-input <text>", "User input text (shorthand for --json '{\"user_input\":\"...\"}')")
-    .option("--json <json>", "Full request body JSON.")
-    .option("--json-file <path>", "Request body JSON file.");
+    .option("--json <json>", "Full request body JSON. Use '-' to read from stdin.")
+    .option("--json-file <path>", "Request body JSON file. Use '-' to read from stdin.");
 }
 
 /** Read AI assistant input: --user-input takes precedence, falls back to --json/--json-file */
@@ -508,10 +523,39 @@ export async function readAiInput(
   return readJsonInput(rt, { ...jsonArg, ...jsonFileArg });
 }
 
+/** Help for the --output option of every download command. */
+export const DOWNLOAD_OUTPUT_HELP =
+  "Write the bytes to this file and print {saved, bytes}. A new or regular file is written beside it under a temporary name " +
+  "and renamed into place once complete, so a transfer that fails leaves it as it was, unless the directory won't take " +
+  "a new file. A symbolic link, or a target that is not a regular file, is written through directly. " +
+  "If omitted, the raw bytes are written to stdout.";
+
 /**
- * Write a download response to `output` and print `{saved, bytes}`, followed by
- * the fields of `summary` when given. With no `output`, write the raw bytes to
- * stdout and print nothing else.
+ * Refuse an empty `--output` before anything is downloaded. A shell expanding an
+ * unset variable hands us `""`, and treating that as "no --output" would pour
+ * the file onto a terminal or into a pipe that expected the JSON summary.
+ */
+export function assertOutputPath(output: string | undefined): void {
+  if (output === "") {
+    throw new Error("--output was given an empty value. Pass a path, or omit the flag to write to stdout.");
+  }
+}
+
+/**
+ * Write a download response, the same way for every download command.
+ *
+ * - Without `output`, the body's exact bytes go to stdout as they arrive, and
+ *   nothing else is printed. A transfer that fails partway has already written
+ *   what it received; the error goes to stderr and the exit code is 1.
+ * - With `output`, the body streams to a temporary file beside it, which is
+ *   renamed over `output` once the transfer completes, and `{saved, bytes}` is
+ *   printed, followed by the fields of `summary` when given. A transfer that
+ *   fails removes the temporary file, so `output` is either the whole file or
+ *   untouched. A target that is a symbolic link or not a regular file, or
+ *   whose directory won't take the temporary file, is written directly
+ *   through its path instead, and a failed transfer can leave it partial.
+ *
+ * Neither path holds the file in memory.
  */
 export async function writeDownload(
   rt: CliRuntime,
@@ -519,25 +563,66 @@ export async function writeDownload(
   output?: string,
   summary?: Record<string, unknown>,
 ): Promise<void> {
-  if (!output) {
-    rt.writeOutBytes(new Uint8Array(await res.arrayBuffer()));
+  if (output === undefined) {
+    if (!res.body) {
+      // A null body (a 204, or a fetch that doesn't stream) holds what it holds.
+      await rt.writeOutBytes(new Uint8Array(await res.arrayBuffer()));
+      return;
+    }
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await rt.writeOutBytes(value);
+      }
+    } catch (err) {
+      // A failed write (EPIPE) must stop the transfer, not leave it running.
+      await reader.cancel().catch(() => undefined);
+      throw err;
+    }
     return;
   }
-  const { createWriteStream } = await import("node:fs");
-  const { stat, writeFile } = await import("node:fs/promises");
-  if (res.body) {
-    const { Readable } = await import("node:stream");
-    const { pipeline } = await import("node:stream/promises");
-    await pipeline(
-      Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
-      createWriteStream(output),
-    );
+
+  // Only a missing target or a regular file takes the temporary file. A
+  // symbolic link (to anything: /dev/stdout is one) or any other non-regular
+  // target (/dev/null, a FIFO) is written through the path, since renaming
+  // over it would replace the link, device or pipe with a file. So is a target
+  // whose directory won't take a temporary file. Both are how the commands
+  // wrote every target through 1.9.1. lstat, not stat, so a link is seen.
+  const existing = await lstat(output).catch(() => undefined);
+  const handle =
+    existing === undefined || existing.isFile()
+      ? await openTemp(output).catch(() => undefined)
+      : undefined;
+  if (handle === undefined) {
+    await writeBody(res, createWriteStream(output));
   } else {
-    // Fallback for runtimes/mocks without a streamable body.
-    await writeFile(output, Buffer.from(await res.arrayBuffer()));
+    try {
+      await writeBody(res, handle.file.createWriteStream());
+      await rename(handle.path, output);
+    } catch (err) {
+      await handle.file.close().catch(() => undefined);
+      await rm(handle.path, { force: true });
+      throw err;
+    }
   }
   const { size } = await stat(output);
   printJson(rt, { saved: output, bytes: size, ...summary });
+}
+
+/** Create a temporary file beside `output`, in the same directory so the rename is atomic. */
+async function openTemp(output: string): Promise<{ path: string; file: FileHandle }> {
+  const path = join(dirname(output), `.${basename(output)}.${randomBytes(6).toString("hex")}.part`);
+  return { path, file: await open(path, "wx") };
+}
+
+/** Stream a response body into `dest`, which is closed when the body ends or fails. */
+async function writeBody(res: Response, dest: NodeJS.WritableStream): Promise<void> {
+  const body = res.body
+    ? Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0])
+    : Readable.from([new Uint8Array(await res.arrayBuffer())]);
+  await pipeline(body, dest);
 }
 
 /**
@@ -553,6 +638,19 @@ export function parseFilter(value: string): string {
   return v;
 }
 
+/**
+ * Argument parser for every positional `<…Id>`. Refuses a blank value: a shell
+ * expanding an unset variable hands us `""`, and `agents get ""` would request
+ * `GET /agents/`, which the API answers with the whole list and status 200.
+ */
+export function parseId(value: string): string {
+  const v = value.trim();
+  if (v.length === 0) {
+    throw new InvalidArgumentError("Expected an ID, not an empty string.");
+  }
+  return v;
+}
+
 /** Argument parser for a calendar date, `YYYY-MM-DD`. */
 export function parseDate(value: string): string {
   const v = value.trim();
@@ -564,8 +662,7 @@ export function parseDate(value: string): string {
 
 /**
  * Add `--days`, `--start-date` and `--end-date`. Each endpoint combines them
- * its own way, so the command's description says how. Pairs with
- * {@link dateRangeOpts}.
+ * its own way, so the command's description says how.
  */
 export function withDateRangeOptions(cmd: Command): Command {
   return cmd
@@ -574,33 +671,27 @@ export function withDateRangeOptions(cmd: Command): Command {
     .option("--end-date <date>", "Last day, YYYY-MM-DD.", parseDate);
 }
 
-/** Pick the defined date-range values. */
-export function dateRangeOpts(opts: {
+/**
+ * Refuse the date-range combinations an endpoint ignores when it reads the two
+ * dates only together, and in place of `--days`: a lone date would silently
+ * fall back to the last `days` days, a range nobody asked for.
+ */
+export function assertPairedDateRange(opts: {
   days?: number | undefined;
   startDate?: string | undefined;
   endDate?: string | undefined;
-}): { days?: number; startDate?: string; endDate?: string } {
-  const o: { days?: number; startDate?: string; endDate?: string } = {};
-  if (opts.days !== undefined) o.days = opts.days;
-  if (opts.startDate !== undefined) o.startDate = opts.startDate;
-  if (opts.endDate !== undefined) o.endDate = opts.endDate;
-  return o;
+}): void {
+  if ((opts.startDate === undefined) !== (opts.endDate === undefined)) {
+    throw new Error("Pass --start-date and --end-date together, or neither.");
+  }
+  if (opts.days !== undefined && opts.startDate !== undefined) {
+    throw new Error("Pass --days or the two dates, not both: the API ignores --days when the dates are given.");
+  }
 }
 
-/** Add `--time-from` and `--time-to`, ISO 8601 bounds. Pairs with {@link timeRangeOpts}. */
+/** Add `--time-from` and `--time-to`, ISO 8601 bounds. */
 export function withTimeRangeOptions(cmd: Command): Command {
   return cmd
     .option("--time-from <time>", "Earliest time, ISO 8601.", parseFilter)
     .option("--time-to <time>", "Latest time, ISO 8601.", parseFilter);
-}
-
-/** Pick the defined time-range values. */
-export function timeRangeOpts(opts: { timeFrom?: string | undefined; timeTo?: string | undefined }): {
-  timeFrom?: string;
-  timeTo?: string;
-} {
-  const o: { timeFrom?: string; timeTo?: string } = {};
-  if (opts.timeFrom !== undefined) o.timeFrom = opts.timeFrom;
-  if (opts.timeTo !== undefined) o.timeTo = opts.timeTo;
-  return o;
 }

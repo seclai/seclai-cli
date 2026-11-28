@@ -57,7 +57,9 @@ Suggests replacements for a model, which is how you act on a deprecation alert.
 ## Playground experiments
 
 ```bash
-seclai models experiments list [--days N] [--start-date <date>] [--end-date <date>] [--limit N] [--offset N]
+# --start-date and --end-date (YYYY-MM-DD) go together and replace --days;
+# a lone date, or both dates with --days, is refused because the API ignores it.
+seclai models experiments list [--days N | --start-date <date> --end-date <date>] [--limit N] [--offset N]
 seclai models experiments create --json '{"model_ids":["gpt-4o"],"prompt":"Compare responses"}'
 seclai models experiments get <experimentId>
 seclai models experiments cancel <experimentId>

@@ -150,8 +150,31 @@ version header; a future release will reject it too.
 \`--json '{"user_input":"<text>"}'\`.
 
 **Pagination.** List commands take \`--page <n>\` and \`--limit <n>\`; some add
-\`--sort <field>\` and \`--order asc|desc\`. A few endpoints paginate by offset
+\`--sort <field>\` and \`--order asc|desc\` (anything else is refused). A few endpoints paginate by offset
 instead and take \`--limit\` / \`--offset\`.
+
+**Downloads.** \`sources exports download\`, \`agents runs download-attachment\`
+and \`contents attachments download\` all behave the same way:
+
+- Without \`--output\`, the file's exact bytes go to stdout as they arrive, and
+  nothing else is printed. Redirect or pipe them; don't let them hit the
+  terminal. A transfer that fails partway has already written what it received;
+  the error goes to stderr and the exit code is 1.
+- With \`--output <path>\`, the bytes go to a temporary file in the same
+  directory, which is renamed to \`<path>\` once the transfer completes, and
+  \`{"saved": "<path>", "bytes": N}\` is printed. A transfer that fails removes
+  the temporary file, so \`<path>\` is either the whole file or left as it was;
+  a process killed mid-transfer can leave the \`.part\` file behind. A \`<path>\`
+  that is a symbolic link or not a regular file (\`/dev/null\`, a pipe), or in a
+  directory that won't take a new file, is written directly through the path
+  instead, as through 1.9.1, so a failed transfer can leave it partial.
+- Neither way holds the file in memory, so a large export is fine.
+
+**Blank values.** A positional \`<…Id>\` and a filter such as \`--status\` or
+\`--agent-id\` refuse an empty or whitespace-only value, since a shell expanding
+an unset variable passes \`""\`, and an empty filter would widen the results or
+an empty ID would fetch the whole list. Guard the flag rather than the value:
+\`seclai alerts list \${STATUS:+--status "\$STATUS"}\`.
 
 **Uploads.** Upload commands take \`--file <path>\`, plus optional \`--title\`,
 \`--metadata '{"k":"v"}'\`, \`--metadata-file\`, \`--file-name\` and \`--mime-type\`.
@@ -242,9 +265,9 @@ seclai agents run <agentId> --json '{"input":"Hello"}'
 seclai agents run <agentId> --json '{"input":"Hello"}' --stream [--timeout-ms 60000]
 
 # events — every SSE event as an NDJSON line
-# --output: full (entire event), data (event data only), status (one-line summary)
-# --event-filter: comma-separated event types, e.g. "status,data"
-seclai agents run <agentId> --json '{"input":"Hello"}' --events [--output full|data|status] [--event-filter "status,data"]
+# --output: full (entire event), data (event data only), status (one line per event: its name, plus the run's status, an error's message or the start of streamed text)
+# --event-filter: comma-separated event names, such as init, status, stream_token, result, done, error or timeout
+seclai agents run <agentId> --json '{"input":"Hello"}' --events [--output full|data|status] [--event-filter "init,done"]
 
 # poll — submit, then poll until complete
 seclai agents run <agentId> --json '{"input":"Hello"}' --poll [--poll-interval-ms 2000] [--include-step-outputs]
@@ -273,8 +296,8 @@ seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N]
 seclai agents runs download-attachment <runId> <attachmentId> [--download-name <name>] [--range-start N [--range-end N] | --range-suffix N] [--output <path>]
 \`\`\`
 
-Without \`--output\`, raw bytes go to stdout — redirect to a file rather than
-letting them hit the terminal.
+Downloads write to stdout or \`--output\` the same way for every download
+command; see "Downloads" in [SKILL.md](../SKILL.md).
 
 ## Definitions
 
@@ -675,7 +698,7 @@ seclai sources exports create <sourceId> --json '{"format":"jsonl"}'
 seclai sources exports get <sourceId> <exportId>
 seclai sources exports cancel <sourceId> <exportId>
 seclai sources exports delete <sourceId> <exportId>
-seclai sources exports download <sourceId> <exportId>
+seclai sources exports download <sourceId> <exportId> [--output <path>]
 seclai sources exports estimate <sourceId> --json '{"format":"jsonl"}'
 \`\`\`
 
@@ -833,7 +856,9 @@ Suggests replacements for a model, which is how you act on a deprecation alert.
 ## Playground experiments
 
 \`\`\`bash
-seclai models experiments list [--days N] [--start-date <date>] [--end-date <date>] [--limit N] [--offset N]
+# --start-date and --end-date (YYYY-MM-DD) go together and replace --days;
+# a lone date, or both dates with --days, is refused because the API ignores it.
+seclai models experiments list [--days N | --start-date <date> --end-date <date>] [--limit N] [--offset N]
 seclai models experiments create --json '{"model_ids":["gpt-4o"],"prompt":"Compare responses"}'
 seclai models experiments get <experimentId>
 seclai models experiments cancel <experimentId>
@@ -1014,11 +1039,12 @@ seclai agents run <agentId> --json '{"input":"Hello"}' --events
 # only data payloads (no event metadata)
 seclai agents run <agentId> --json '{"input":"Hello"}' --events --output data
 
-# only status events
+# one line per event: its name, then the run's status for init/status/result/done
+# ("done: completed"), the message for error, or the start of streamed text
 seclai agents run <agentId> --json '{"input":"Hello"}' --events --output status
 
 # filter specific event types
-seclai agents run <agentId> --json '{"input":"Hello"}' --events --event-filter "status,data"
+seclai agents run <agentId> --json '{"input":"Hello"}' --events --event-filter "init,done"
 
 # also receive the model's reasoning as stream_reasoning events
 seclai agents run <agentId> --json '{"input":"Hello","include_reasoning":true}' --events

@@ -32,11 +32,12 @@ seclai agents run <agentId> --json '{"input":"Hello"}' --events
 # only data payloads (no event metadata)
 seclai agents run <agentId> --json '{"input":"Hello"}' --events --output data
 
-# only status events
+# one line per event: its name, then the run's status for init/status/result/done
+# ("done: completed"), the message for error, or the start of streamed text
 seclai agents run <agentId> --json '{"input":"Hello"}' --events --output status
 
 # filter specific event types
-seclai agents run <agentId> --json '{"input":"Hello"}' --events --event-filter "status,data"
+seclai agents run <agentId> --json '{"input":"Hello"}' --events --event-filter "init,done"
 
 # also receive the model's reasoning as stream_reasoning events
 seclai agents run <agentId> --json '{"input":"Hello","include_reasoning":true}' --events
