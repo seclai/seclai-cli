@@ -330,11 +330,12 @@ export function register(program: Command, rt: CliRuntime): void {
         .default("full"),
     )
     .option("--poll", "Poll until completion instead of streaming.")
-    .option("--poll-interval-ms <n>", "Poll interval in ms (with --poll).", parseNumber)
+    .option("--poll-interval-ms <n>", "Poll interval in ms (with --poll; default 2000).", parseNumber)
     .option(
       "--timeout-ms <n>",
-      "Client-side timeout in ms. With --poll, no poll is sent at or after it, so a value no greater than " +
-        "--poll-interval-ms (default 2000) exits with an error without polling.",
+      "Client-side timeout in ms (default 60000 with --stream and --events, 300000 with --poll). With --poll, " +
+        "no poll is sent at or after it, so a value no greater than --poll-interval-ms exits with an error " +
+        "without polling, unless the run had already finished when it started.",
       parseNumber,
     )
     .option("--include-step-outputs", "Include step outputs (with --poll).")
