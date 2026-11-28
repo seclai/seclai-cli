@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Seclai CLI Docs (v1.9.1)</title>
+  <title>Seclai CLI Docs (v1.10.0)</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -98,7 +98,7 @@
   <div class="wrap">
     <header>
       <h1>Seclai CLI</h1>
-      <p class="meta">Version: <code>1.9.1</code> · Generated command reference from <code>--help</code> output</p>
+      <p class="meta">Version: <code>1.10.0</code> · Generated command reference from <code>--help</code> output</p>
     </header>
     <div class="layout">
       <nav aria-label="Table of contents">
@@ -276,7 +276,7 @@
 <h2 class="section-title"><a class="anchor" href="#overview">Overview</a></h2>
 <pre class="code"><code>Usage: seclai [options] [command]
 
-Seclai Command Line Interface (v1.9.1)
+Seclai Command Line Interface (v1.10.0)
 
 Manage agents, knowledge bases, sources, memory banks, evaluations, and more
 from the terminal.
@@ -430,8 +430,8 @@ examples list&#39; as agent_template, with resource_bindings or
 create_missing_resources for the resources it needs.
 
 Options:
-  --json &lt;json&gt;       Inline JSON body. Use &#39;-&#39; for stdin.
-  --json-file &lt;path&gt;  JSON file path. Use &#39;-&#39; for stdin.
+  --json &lt;json&gt;       Inline JSON body. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Path to JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -460,8 +460,8 @@ Arguments:
   agentId             Agent ID.
 
 Options:
-  --json &lt;json&gt;       Inline JSON body.
-  --json-file &lt;path&gt;  JSON file path.
+  --json &lt;json&gt;       Inline JSON body. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Path to JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -490,17 +490,22 @@ Arguments:
   agentId                 Agent ID.
 
 Options:
-  --json &lt;json&gt;           Inline JSON body. Use &#39;-&#39; for stdin.
-  --json-file &lt;path&gt;      JSON file path. Use &#39;-&#39; for stdin.
+  --json &lt;json&gt;           Inline JSON body. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;      Path to JSON file. Use &#39;-&#39; to read from stdin.
   --stream                Stream and print final result when done.
   --events                Stream SSE events as newline-delimited JSON.
-  --event-filter &lt;types&gt;  Comma-separated event types to show (with --events).
+  --event-filter &lt;types&gt;  Comma-separated event names to show (with --events).
   --output &lt;mode&gt;         Output mode: &#39;full&#39; prints entire event, &#39;data&#39; prints
-                          only the data field, &#39;status&#39; prints a one-line
-                          summary. (default: &quot;full&quot;)
+                          only the data field, &#39;status&#39; prints one line per
+                          event: its name, then the run&#39;s status, an error&#39;s
+                          message or the start of streamed text. (choices:
+                          &quot;full&quot;, &quot;data&quot;, &quot;status&quot;, default: &quot;full&quot;)
   --poll                  Poll until completion instead of streaming.
-  --poll-interval-ms &lt;n&gt;  Poll interval in ms (with --poll).
-  --timeout-ms &lt;n&gt;        Client-side timeout in ms.
+  --poll-interval-ms &lt;n&gt;  Poll interval in ms (with --poll; default 2000).
+  --timeout-ms &lt;n&gt;        Client-side timeout in ms (default 60000 with --stream
+                          and --events, 300000 with --poll). With --poll, no
+                          poll is sent at or after it, so a value no greater
+                          than --poll-interval-ms sends none.
   --include-step-outputs  Include step outputs (with --poll).
   --return-on-result      Return as soon as the run&#39;s answer is in output,
                           without waiting for later steps (with --poll or
@@ -510,7 +515,9 @@ Options:
                           not finished, when the stream ends before the run is
                           done or the server answers with plain JSON for an
                           unfinished run (with --stream). A broken stream exits
-                          with an error either way.
+                          with an error either way, unless its done event, or
+                          with --return-on-result its result event, had already
+                          arrived.
   -h, --help              display help for command
 </code></pre>
 </section>
@@ -607,8 +614,8 @@ Options:
 Search agent runs.
 
 Options:
-  --json &lt;json&gt;       Search body JSON.
-  --json-file &lt;path&gt;  Search body JSON file.
+  --json &lt;json&gt;       Search body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Search body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -672,8 +679,8 @@ Arguments:
   agentId             Agent ID.
 
 Options:
-  --json &lt;json&gt;       Definition JSON body.
-  --json-file &lt;path&gt;  Definition JSON file.
+  --json &lt;json&gt;       Definition body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Definition body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -743,8 +750,8 @@ Arguments:
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -761,8 +768,8 @@ Arguments:
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -797,8 +804,8 @@ Arguments:
   conversationId      Conversation ID.
 
 Options:
-  --json &lt;json&gt;       Mark body JSON.
-  --json-file &lt;path&gt;  Mark body JSON file.
+  --json &lt;json&gt;       Mark body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Mark body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -838,7 +845,7 @@ Options:
   --page &lt;n&gt;          Page number.
   --limit &lt;n&gt;         Page size.
   --sort &lt;field&gt;      Sort field.
-  --order &lt;asc|desc&gt;  Sort direction.
+  --order &lt;asc|desc&gt;  Sort direction. (choices: &quot;asc&quot;, &quot;desc&quot;)
   --account-id &lt;id&gt;   Filter by account ID.
   -h, --help          display help for command
 </code></pre>
@@ -851,8 +858,8 @@ Options:
 Create a source.
 
 Options:
-  --json &lt;json&gt;       Source body JSON.
-  --json-file &lt;path&gt;  Source body JSON file.
+  --json &lt;json&gt;       Source body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Source body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -881,8 +888,8 @@ Arguments:
   sourceId            Source ID.
 
 Options:
-  --json &lt;json&gt;       Update body JSON.
-  --json-file &lt;path&gt;  Update body JSON file.
+  --json &lt;json&gt;       Update body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Update body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -934,8 +941,8 @@ Arguments:
   sourceId            Source ID.
 
 Options:
-  --json &lt;json&gt;       Inline text body JSON.
-  --json-file &lt;path&gt;  Inline text body JSON file.
+  --json &lt;json&gt;       Inline text body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Inline text body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -970,7 +977,7 @@ Options:
   --page &lt;n&gt;                 Page number.
   --limit &lt;n&gt;                Page size (1-100, default 20).
   --sort &lt;field&gt;             Sort field: created_at, title or status.
-  --order &lt;asc|desc&gt;         Sort direction.
+  --order &lt;asc|desc&gt;         Sort direction. (choices: &quot;asc&quot;, &quot;desc&quot;)
   --status &lt;status&gt;          Only items in one status: pending, fetching,
                              transcribing, scanning, indexing, completed or
                              failed.
@@ -1004,17 +1011,17 @@ Options:
 Manage source exports.
 
 Options:
-  -h, --help                      display help for command
+  -h, --help                                display help for command
 
 Commands:
-  list [options] &lt;sourceId&gt;       List exports for a source.
-  create [options] &lt;sourceId&gt;     Create an export.
-  get &lt;sourceId&gt; &lt;exportId&gt;       Get an export.
-  cancel &lt;sourceId&gt; &lt;exportId&gt;    Cancel an export.
-  delete &lt;sourceId&gt; &lt;exportId&gt;    Delete an export.
-  download &lt;sourceId&gt; &lt;exportId&gt;  Download an export (prints raw response body).
-  estimate [options] &lt;sourceId&gt;   Estimate an export.
-  help [command]                  display help for command
+  list [options] &lt;sourceId&gt;                 List exports for a source.
+  create [options] &lt;sourceId&gt;               Create an export.
+  get &lt;sourceId&gt; &lt;exportId&gt;                 Get an export.
+  cancel &lt;sourceId&gt; &lt;exportId&gt;              Cancel an export.
+  delete &lt;sourceId&gt; &lt;exportId&gt;              Delete an export.
+  download [options] &lt;sourceId&gt; &lt;exportId&gt;  Download an export file, byte for byte.
+  estimate [options] &lt;sourceId&gt;             Estimate an export.
+  help [command]                            display help for command
 </code></pre>
 </section>
 
@@ -1044,8 +1051,8 @@ Arguments:
   sourceId            Source ID.
 
 Options:
-  --json &lt;json&gt;       Export body JSON.
-  --json-file &lt;path&gt;  Export body JSON file.
+  --json &lt;json&gt;       Export body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Export body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1099,14 +1106,18 @@ Options:
 <h2 class="section-title"><a class="anchor" href="#sources-exports-download">sources exports download</a></h2>
 <pre class="code"><code>Usage: seclai sources exports download [options] &lt;sourceId&gt; &lt;exportId&gt;
 
-Download an export (prints raw response body).
+Download an export file, byte for byte.
 
 Arguments:
-  sourceId    Source ID.
-  exportId    Export ID.
+  sourceId         Source ID.
+  exportId         Export ID.
 
 Options:
-  -h, --help  display help for command
+  --output &lt;path&gt;  Write the bytes to this file and print {saved, bytes}. A
+                   transfer that fails can leave a partial file. If omitted, or
+                   &#39;-&#39;, the raw bytes are written to stdout; use ./- for a file
+                   named -.
+  -h, --help       display help for command
 </code></pre>
 </section>
 
@@ -1120,8 +1131,8 @@ Arguments:
   sourceId            Source ID.
 
 Options:
-  --json &lt;json&gt;       Estimate body JSON.
-  --json-file &lt;path&gt;  Estimate body JSON file.
+  --json &lt;json&gt;       Estimate body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Estimate body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1167,8 +1178,8 @@ Arguments:
   sourceId            Source ID.
 
 Options:
-  --json &lt;json&gt;       Migration config JSON.
-  --json-file &lt;path&gt;  Migration config JSON file.
+  --json &lt;json&gt;       Migration config JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Migration config JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1270,8 +1281,8 @@ Arguments:
   contentVersionId    Content version ID.
 
 Options:
-  --json &lt;json&gt;       Inline text body JSON.
-  --json-file &lt;path&gt;  Inline text body JSON file.
+  --json &lt;json&gt;       Inline text body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Inline text body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1324,7 +1335,7 @@ Options:
   --page &lt;n&gt;          Page number.
   --limit &lt;n&gt;         Page size.
   --sort &lt;field&gt;      Sort field.
-  --order &lt;asc|desc&gt;  Sort direction.
+  --order &lt;asc|desc&gt;  Sort direction. (choices: &quot;asc&quot;, &quot;desc&quot;)
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1336,8 +1347,8 @@ Options:
 Create a knowledge base.
 
 Options:
-  --json &lt;json&gt;       Body JSON.
-  --json-file &lt;path&gt;  Body JSON file.
+  --json &lt;json&gt;       Body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1366,8 +1377,8 @@ Arguments:
   kbId                Knowledge base ID.
 
 Options:
-  --json &lt;json&gt;       Update body JSON.
-  --json-file &lt;path&gt;  Update body JSON file.
+  --json &lt;json&gt;       Update body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Update body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1423,7 +1434,7 @@ Options:
   --page &lt;n&gt;          Page number.
   --limit &lt;n&gt;         Page size.
   --sort &lt;field&gt;      Sort field.
-  --order &lt;asc|desc&gt;  Sort direction.
+  --order &lt;asc|desc&gt;  Sort direction. (choices: &quot;asc&quot;, &quot;desc&quot;)
   --type &lt;type&gt;       Keep only one bank type: conversation or general.
   -h, --help          display help for command
 </code></pre>
@@ -1436,8 +1447,8 @@ Options:
 Create a memory bank.
 
 Options:
-  --json &lt;json&gt;       Body JSON.
-  --json-file &lt;path&gt;  Body JSON file.
+  --json &lt;json&gt;       Body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1466,8 +1477,8 @@ Arguments:
   memoryBankId        Memory bank ID.
 
 Options:
-  --json &lt;json&gt;       Update body JSON.
-  --json-file &lt;path&gt;  Update body JSON file.
+  --json &lt;json&gt;       Update body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Update body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1568,8 +1579,8 @@ Arguments:
   memoryBankId        Memory bank ID.
 
 Options:
-  --json &lt;json&gt;       Test config JSON.
-  --json-file &lt;path&gt;  Test config JSON file.
+  --json &lt;json&gt;       Test config JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Test config JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1581,8 +1592,8 @@ Options:
 Test compaction prompt standalone (no memory bank required).
 
 Options:
-  --json &lt;json&gt;       Test config JSON.
-  --json-file &lt;path&gt;  Test config JSON file.
+  --json &lt;json&gt;       Test config JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Test config JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1616,8 +1627,8 @@ Generate memory bank config via AI.
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -1646,8 +1657,8 @@ Arguments:
   conversationId      Conversation ID.
 
 Options:
-  --json &lt;json&gt;       Accept body JSON.
-  --json-file &lt;path&gt;  Accept body JSON file.
+  --json &lt;json&gt;       Accept body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Accept body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1722,8 +1733,8 @@ Arguments:
   agentId             Agent ID.
 
 Options:
-  --json &lt;json&gt;       Criteria body JSON.
-  --json-file &lt;path&gt;  Criteria body JSON file.
+  --json &lt;json&gt;       Criteria body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Criteria body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1752,8 +1763,8 @@ Arguments:
   criteriaId          Criteria ID.
 
 Options:
-  --json &lt;json&gt;       Update body JSON.
-  --json-file &lt;path&gt;  Update body JSON file.
+  --json &lt;json&gt;       Update body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Update body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1832,8 +1843,8 @@ Arguments:
   criteriaId          Criteria ID.
 
 Options:
-  --json &lt;json&gt;       Result body JSON.
-  --json-file &lt;path&gt;  Result body JSON file.
+  --json &lt;json&gt;       Result body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Result body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1865,8 +1876,8 @@ Arguments:
   agentId             Agent ID.
 
 Options:
-  --json &lt;json&gt;       Test body JSON.
-  --json-file &lt;path&gt;  Test body JSON file.
+  --json &lt;json&gt;       Test body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Test body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -1968,7 +1979,7 @@ Options:
   --page &lt;n&gt;          Page number.
   --limit &lt;n&gt;         Page size.
   --sort &lt;field&gt;      Sort field.
-  --order &lt;asc|desc&gt;  Sort direction.
+  --order &lt;asc|desc&gt;  Sort direction. (choices: &quot;asc&quot;, &quot;desc&quot;)
   --search &lt;text&gt;     Keep solutions whose name contains this text
                       (case-insensitive).
   -h, --help          display help for command
@@ -1982,8 +1993,8 @@ Options:
 Create a solution.
 
 Options:
-  --json &lt;json&gt;       Body JSON.
-  --json-file &lt;path&gt;  Body JSON file.
+  --json &lt;json&gt;       Body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2012,8 +2023,8 @@ Arguments:
   solutionId          Solution ID.
 
 Options:
-  --json &lt;json&gt;       Update body JSON.
-  --json-file &lt;path&gt;  Update body JSON file.
+  --json &lt;json&gt;       Update body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Update body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2109,8 +2120,8 @@ Arguments:
   solutionId          Solution ID.
 
 Options:
-  --json &lt;json&gt;       Turn body JSON.
-  --json-file &lt;path&gt;  Turn body JSON file.
+  --json &lt;json&gt;       Turn body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Turn body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2126,8 +2137,8 @@ Arguments:
   conversationId      Conversation ID.
 
 Options:
-  --json &lt;json&gt;       Mark body JSON.
-  --json-file &lt;path&gt;  Mark body JSON file.
+  --json &lt;json&gt;       Mark body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Mark body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2163,8 +2174,8 @@ Arguments:
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2181,8 +2192,8 @@ Arguments:
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2199,8 +2210,8 @@ Arguments:
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2216,8 +2227,8 @@ Arguments:
   conversationId      Conversation ID.
 
 Options:
-  --json &lt;json&gt;       Accept body JSON.
-  --json-file &lt;path&gt;  Accept body JSON file.
+  --json &lt;json&gt;       Accept body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Accept body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2279,8 +2290,8 @@ Generate a governance AI plan.
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2389,8 +2400,8 @@ Arguments:
   alertId             Alert ID.
 
 Options:
-  --json &lt;json&gt;       Status body JSON.
-  --json-file &lt;path&gt;  Status body JSON file.
+  --json &lt;json&gt;       Status body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Status body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2405,8 +2416,8 @@ Arguments:
   alertId             Alert ID.
 
 Options:
-  --json &lt;json&gt;       Comment body JSON.
-  --json-file &lt;path&gt;  Comment body JSON file.
+  --json &lt;json&gt;       Comment body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Comment body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2484,8 +2495,8 @@ Options:
 Create an alert configuration.
 
 Options:
-  --json &lt;json&gt;       Config body JSON.
-  --json-file &lt;path&gt;  Config body JSON file.
+  --json &lt;json&gt;       Config body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Config body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2514,8 +2525,8 @@ Arguments:
   configId            Config ID.
 
 Options:
-  --json &lt;json&gt;       Update body JSON.
-  --json-file &lt;path&gt;  Update body JSON file.
+  --json &lt;json&gt;       Update body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Update body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2575,8 +2586,8 @@ Arguments:
   alertType           Alert type.
 
 Options:
-  --json &lt;json&gt;       Preference body JSON.
-  --json-file &lt;path&gt;  Preference body JSON file.
+  --json &lt;json&gt;       Preference body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Preference body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2924,8 +2935,8 @@ Commands:
 Submit AI feedback.
 
 Options:
-  --json &lt;json&gt;       Feedback body JSON.
-  --json-file &lt;path&gt;  Feedback body JSON file.
+  --json &lt;json&gt;       Feedback body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Feedback body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -2939,8 +2950,8 @@ AI assistant for knowledge bases.
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2954,8 +2965,8 @@ AI assistant for sources.
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2969,8 +2980,8 @@ AI assistant for solutions.
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -2984,8 +2995,8 @@ AI assistant for memory banks.
 Options:
   --user-input &lt;text&gt;  User input text (shorthand for --json
                        &#39;{&quot;user_input&quot;:&quot;...&quot;}&#39;)
-  --json &lt;json&gt;        Full request body JSON.
-  --json-file &lt;path&gt;   Request body JSON file.
+  --json &lt;json&gt;        Full request body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;   Request body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help           display help for command
 </code></pre>
 </section>
@@ -3014,8 +3025,8 @@ Arguments:
   conversationId      Conversation ID.
 
 Options:
-  --json &lt;json&gt;       Accept body JSON.
-  --json-file &lt;path&gt;  Accept body JSON file.
+  --json &lt;json&gt;       Accept body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Accept body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
@@ -3044,8 +3055,8 @@ Arguments:
   conversationId      Conversation ID.
 
 Options:
-  --json &lt;json&gt;       Accept body JSON.
-  --json-file &lt;path&gt;  Accept body JSON file.
+  --json &lt;json&gt;       Accept body JSON. Use &#39;-&#39; to read from stdin.
+  --json-file &lt;path&gt;  Accept body JSON file. Use &#39;-&#39; to read from stdin.
   -h, --help          display help for command
 </code></pre>
 </section>
