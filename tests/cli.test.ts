@@ -2236,6 +2236,25 @@ describe("seclai CLI — profile api_url (#23)", () => {
     expect(mockSsoFns.loadSsoProfile).toHaveBeenCalledWith(tmpDir, "dev");
   });
 
+  test("the suggested configure command quotes a --config-dir with a space", async () => {
+    const spaced = path.join(tmpDir, "My Configs");
+    mockState.allowSso = true;
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIStatusError({
+      message: "API_NOT_AUTHENTICATED",
+      statusCode: 401,
+      method: "GET",
+      url: "https://api.seclai.com/sources/",
+      responseText: "Invalid access token",
+    });
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--config-dir", spaced, "--profile", "dev", "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain(`seclai --config-dir '${spaced}' configure sso --profile-name dev`);
+  });
+
   test("a 401 on an SSO token sent to SECLAI_API_URL says to change SECLAI_API_URL", async () => {
     process.env.SECLAI_API_URL = "https://api.seclai.com";
     mockState.allowSso = true;
@@ -2318,7 +2337,7 @@ describe("seclai CLI — profile api_url (#23)", () => {
     expect(io.exitCode, io.stderr).toBe(0);
     const config = await readFile(path.join(tmpDir, "config"), "utf-8");
     expect(config).toContain(
-      "[profile prod]\nsso_domain = auth.seclai.com\nsso_client_id = test-client-id\nsso_region = us-west-2\napi_url = https://api.seclai.com\n",
+      "[profile prod]\nsso_domain = auth.seclai.com\nsso_client_id = test-client-id\nsso_region = us-west-2\nsso_account_id =\napi_url = https://api.seclai.com\n",
     );
     expect(JSON.parse(io.stdout).api_url).toBe("https://api.seclai.com");
     expect(await baseUrlFor(undefined, ["--profile", "prod"])).toBe("https://api.seclai.com");
@@ -2347,6 +2366,16 @@ describe("seclai CLI — profile api_url (#23)", () => {
     expect(config).toContain("[profile foo]\nsso_domain = auth.stage.example\n");
   });
 
+  test("configure sso stops a named profile inheriting [default]'s sso_account_id", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\nsso_account_id = prod-acct\n");
+    const io = await configureSso(["auth.dev.example", "", "", "", "https://api.dev.example"]);
+    expect(io.exitCode, io.stderr).toBe(0);
+    const { readProfileKeys } = await import("../src/helpers");
+    // Empty reads as unset in the SDK (`|| undefined`), instead of inheriting prod-acct.
+    expect(readProfileKeys(tmpDir, "dev").sso_account_id).toBe("");
+    expect(JSON.parse(io.stdout)).not.toHaveProperty("sso_account_id");
+  });
+
   test("configure sso keeps [default] when its only key is the cached sso_account_id", async () => {
     await writeFile(path.join(tmpDir, "config"), "[default]\nsso_account_id = acct-1\n");
     const io = await configureSso(["", "", "", "", ""], "default");
@@ -2372,7 +2401,7 @@ describe("seclai CLI — profile api_url (#23)", () => {
     expect(io.exitCode, io.stderr).toBe(0);
     const config = await readFile(path.join(tmpDir, "config"), "utf-8");
     expect(config).toBe(
-      "[profile dev]\nsso_domain = auth.dev.example\nsso_client_id = test-client-id\nsso_region = us-west-2\napi_url = http://[::1]:9000\n[profile other]\nsso_domain = o.example\n",
+      "[profile dev]\nsso_domain = auth.dev.example\nsso_client_id = test-client-id\nsso_region = us-west-2\nsso_account_id =\napi_url = http://[::1]:9000\n[profile other]\nsso_domain = o.example\n",
     );
   });
 

@@ -289,7 +289,7 @@ _Stable release. No functional changes since 0.0.2._
 
 _Initial release._
 
-[1.11.0]: https://github.com/seclai/seclai-cli/releases/tag/1.11.0
+[1.10.1]: https://github.com/seclai/seclai-cli/releases/tag/1.10.1
 [1.10.0]: https://github.com/seclai/seclai-cli/releases/tag/1.10.0
 [1.9.1]: https://github.com/seclai/seclai-cli/releases/tag/1.9.1
 [1.9.0]: https://github.com/seclai/seclai-cli/releases/tag/1.9.0

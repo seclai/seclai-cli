@@ -251,10 +251,12 @@ export function ssoMismatchHint(
       `      If they belong to different environments, change or unset SECLAI_API_URL.\n`
     );
   }
+  // Quoted for a POSIX shell, so the command can be pasted as printed.
+  const q = (v: string) => (/^[A-Za-z0-9_./-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`);
   const args = [
-    ...(configDirFlag !== undefined ? [`--config-dir ${configDirFlag}`] : []),
+    ...(configDirFlag !== undefined ? [`--config-dir ${q(configDirFlag)}`] : []),
     "configure sso",
-    ...(profileName === "default" ? [] : [`--profile-name ${profileName}`]),
+    ...(profileName === "default" ? [] : [`--profile-name ${q(profileName)}`]),
   ];
   const from = source === "profile" ? `from api_url in profile "${profileName}"` : "the built-in default";
   return (

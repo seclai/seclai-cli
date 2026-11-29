@@ -146,7 +146,9 @@ export function register(program: Command, rt: CliRuntime): void {
         if (!omit(domain, DEFAULT_SSO_DOMAIN)) lines.push(`sso_domain = ${domain}`);
         if (!omit(clientId, DEFAULT_SSO_CLIENT_ID)) lines.push(`sso_client_id = ${clientId}`);
         if (!omit(region, DEFAULT_SSO_REGION)) lines.push(`sso_region = ${region}`);
-        if (accountId) lines.push(`sso_account_id = ${accountId}`);
+        // An empty value reads as unset, and stops a named profile inheriting
+        // [default]'s account, which may belong to another environment's org.
+        if (accountId || profileName !== "default") lines.push(`sso_account_id = ${accountId}`.trimEnd());
         if (!omit(apiUrl, SECLAI_API_URL)) lines.push(`api_url = ${apiUrl}`);
         const sectionBody = lines.join("\n");
 
