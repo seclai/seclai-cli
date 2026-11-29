@@ -9,7 +9,7 @@
 ### Fixed
 
 - Name the profile's SSO domain and the API URL it called, and where that URL came from, when the API rejects an SSO token with a 401, after a command or during `seclai auth login` ([#23](https://github.com/seclai/seclai-cli/issues/23))
-- Write every key of a named profile in `seclai configure sso`, so the profile keeps the values it was given when `[default]` differs or changes, and rewrite `[default]` when every answer is a built-in default but it has keys other than `sso_account_id`. A key set to a built-in default was left out, so the profile took `[default]`'s value, and `[default]` kept the keys it had, while both printed the built-in values ([#23](https://github.com/seclai/seclai-cli/issues/23))
+- Write every key of a named profile in `seclai configure sso`, so the profile keeps the values it was given when `[default]` differs or changes, and rewrite `[default]` when every answer is a built-in default but it has keys other than `sso_account_id`. A key set to a built-in default was left out, so the profile took `[default]`'s value, and `[default]` kept the keys it had, while both printed the built-in values. A named profile given no account ID now has none, rather than `[default]`'s, until `seclai auth login` resolves it ([#23](https://github.com/seclai/seclai-cli/issues/23))
 - Use the `[default]` profile's SSO settings when `SECLAI_PROFILE` is empty, as `seclai auth login` does. Other commands used the built-in production SSO settings ([#23](https://github.com/seclai/seclai-cli/issues/23))
 
 ## [1.10.0] - 2026-11-27
