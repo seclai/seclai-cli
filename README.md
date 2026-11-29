@@ -89,7 +89,7 @@ or set environment variables:
 Set profiles up interactively, and list the ones you have:
 
 ```bash
-# Prompts for domain, client ID, region, and account ID
+# Prompts for domain, client ID, region, account ID, and API URL
 seclai configure sso [--profile-name <name>]
 
 # Show every configured profile
@@ -102,6 +102,23 @@ Use a named profile with `--profile`:
 seclai --profile staging agents list
 ```
 
+A profile's tokens are only valid for the API of the same environment, so a
+profile for another environment records that API as `api_url`.
+`seclai configure sso` asks for it; in `~/.seclai/config` it looks like this:
+
+```ini
+[profile staging]
+sso_domain = staging.seclai.com
+api_url = https://api.staging.seclai.com
+```
+
+Commands that sign in with the profile's SSO token call its `api_url`, unless
+`SECLAI_API_URL` is set. An API key is not tied to a profile, so it goes to
+`SECLAI_API_URL` or `https://api.seclai.com`. A named profile with a section of
+its own inherits the keys it leaves unset, `api_url` included, from `[default]`.
+When the API rejects an SSO token with a 401, the error names the profile's SSO
+domain and the API URL it called.
+
 Tokens are cached in `~/.seclai/sso/cache/` and auto-refreshed when expired.
 
 ## Environment Variables
@@ -109,7 +126,7 @@ Tokens are cached in `~/.seclai/sso/cache/` and auto-refreshed when expired.
 | Variable | Description |
 |---|---|
 | `SECLAI_API_KEY` | Default API key (alternative to `--api-key`) |
-| `SECLAI_API_URL` | Override API base URL (default: `https://api.seclai.com`) |
+| `SECLAI_API_URL` | Override API base URL (default: with SSO, the profile's `api_url`, else `https://api.seclai.com`) |
 | `SECLAI_PROFILE` | Default SSO profile name (default: `default`) |
 | `SECLAI_CONFIG_DIR` | Config directory path (default: `~/.seclai`) |
 | `SECLAI_API_VERSION` | Dated API version (alternative to `--api-version`) |

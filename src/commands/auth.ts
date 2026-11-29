@@ -24,9 +24,11 @@ import {
 import {
   type CliRuntime,
   type GlobalOptions,
-  createClient,
   printJson,
+  resolveBaseUrl,
+  resolveProfile,
   run,
+  ssoMismatchHint,
 } from "../helpers.js";
 
 /**
@@ -151,27 +153,29 @@ async function exchangeCodeForTokens(
 
 const DEFAULT_CALLBACK_PORT = 9876;
 
-/** Resolve the API base URL from environment or default. */
-function resolveBaseUrl(): string {
-  const envUrl = process.env.SECLAI_API_URL;
-  return envUrl && envUrl.length > 0 ? envUrl : "https://api.seclai.com";
+/** A failed `GET /me`, carrying the HTTP status so login can explain a 401. */
+class MeRequestError extends Error {
+  constructor(readonly status: number, text: string) {
+    super(`Failed to resolve account ID from /me (HTTP ${status}): ${text}`);
+    this.name = "MeRequestError";
+  }
 }
 
 /**
  * Call GET /me with a bearer token to resolve the user's account ID.
  *
+ * @param baseUrl - API base URL resolved for the profile.
  * @param accessToken - Fresh access token from SSO login.
  * @returns The user's personal account ID.
+ * @throws {MeRequestError} If the API returns a non-OK status.
  */
-async function fetchAccountId(accessToken: string): Promise<string> {
-  const baseUrl = resolveBaseUrl();
+async function fetchAccountId(baseUrl: string, accessToken: string): Promise<string> {
   const resp = await fetch(`${baseUrl}/me`, {
     headers: { authorization: `Bearer ${accessToken}` },
   });
 
   if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`Failed to resolve account ID from /me (HTTP ${resp.status}): ${text}`);
+    throw new MeRequestError(resp.status, await resp.text());
   }
 
   const data = (await resp.json()) as { account_id: string };
@@ -230,26 +234,6 @@ async function updateConfigKey(
   const { mkdir } = await import("node:fs/promises");
   await mkdir(configDir, { recursive: true });
   await writeFile(configPath, content, { mode: 0o600 });
-}
-
-/**
- * Resolve profile name and config directory from global options and environment.
- *
- * @param opts - Global CLI options.
- * @returns Object with profileName and configDir.
- */
-function resolveProfile(opts: GlobalOptions): { profileName: string; configDir: string } {
-  const profileName = opts.profile || process.env.SECLAI_PROFILE || "default";
-  let configDir = opts.configDir || process.env.SECLAI_CONFIG_DIR;
-  if (!configDir) {
-    const home = process.env.HOME ?? process.env.USERPROFILE;
-    if (home && home.trim() !== "") {
-      configDir = join(home, ".seclai");
-    } else {
-      configDir = join(process.cwd(), ".seclai");
-    }
-  }
-  return { profileName, configDir };
 }
 
 /**
@@ -340,12 +324,18 @@ export function register(program: Command, rt: CliRuntime): void {
 
         // Resolve the account ID from /me and persist it in the config
         let accountId = profile.ssoAccountId;
+        // Login always resolves /me with the SSO token it just got.
+        const base = resolveBaseUrl(globalOpts, true);
         try {
           rt.writeErr("Resolving account ID...\n");
-          accountId = await fetchAccountId(tokens.accessToken);
+          accountId = await fetchAccountId(base.url, tokens.accessToken);
           await updateConfigKey(configDir, profileName, "sso_account_id", accountId);
-        } catch {
-          rt.writeErr("Warning: Could not resolve account ID from /me. You can set it manually with `seclai configure sso`.\n");
+        } catch (err) {
+          const status = err instanceof MeRequestError ? ` (HTTP ${err.status})` : "";
+          rt.writeErr(`Warning: Could not resolve account ID from ${base.url}/me${status}. You can set it manually with \`seclai configure sso\`.\n`);
+          if (err instanceof MeRequestError && err.status === 401) {
+            rt.writeErr(ssoMismatchHint(profileName, profile.ssoDomain, base.url, base.source, globalOpts.configDir));
+          }
         }
 
         rt.writeErr("Successfully authenticated!\n");

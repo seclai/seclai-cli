@@ -83,7 +83,7 @@ export function createProgram(rt: CliRuntime = defaultRuntime()): Command {
     "after",
     `\nEnvironment:\n` +
       `  SECLAI_API_KEY      Default API key (alternative to --api-key)\n` +
-      `  SECLAI_API_URL      Override API base URL (default: https://api.seclai.com)\n` +
+      `  SECLAI_API_URL      Override API base URL (default: with SSO, the profile's api_url, else https://api.seclai.com)\n` +
       `  SECLAI_PROFILE      Default SSO profile (alternative to --profile)\n` +
       `  SECLAI_CONFIG_DIR   Config directory (alternative to --config-dir)\n` +
       `  SECLAI_API_VERSION  Dated API version (alternative to --api-version)\n\n` +
