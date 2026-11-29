@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.1] - 2026-11-29
+
+### Added
+
+- Add `api_url` to a profile in `~/.seclai/config`, which `seclai configure sso` asks for. Commands that sign in with the profile's SSO token call that API, unless `SECLAI_API_URL` is set. A profile for another environment sent its SSO token to `https://api.seclai.com` unless `SECLAI_API_URL` was set in the shell, and every call failed with a 401 ([#23](https://github.com/seclai/seclai-cli/issues/23))
+
+### Fixed
+
+- Name the profile's SSO domain and the API URL it called, and where that URL came from, when the API rejects an SSO token with a 401, after a command or during `seclai auth login` ([#23](https://github.com/seclai/seclai-cli/issues/23))
+- Write every key of a named profile in `seclai configure sso`, so the profile keeps the values it was given when `[default]` differs or changes, and rewrite `[default]` when every answer is a built-in default but it has keys other than `sso_account_id`. A key set to a built-in default was left out, so the profile took `[default]`'s value, and `[default]` kept the keys it had, while both printed the built-in values. A named profile given no account ID now has none, rather than `[default]`'s, until `seclai auth login` resolves it ([#23](https://github.com/seclai/seclai-cli/issues/23))
+- Use the `[default]` profile's SSO settings when `SECLAI_PROFILE` is empty, as `seclai auth login` does. Other commands used the built-in production SSO settings ([#23](https://github.com/seclai/seclai-cli/issues/23))
+
 ## [1.10.0] - 2026-11-27
 
 ### Changed
@@ -277,6 +289,7 @@ _Stable release. No functional changes since 0.0.2._
 
 _Initial release._
 
+[1.10.1]: https://github.com/seclai/seclai-cli/releases/tag/1.10.1
 [1.10.0]: https://github.com/seclai/seclai-cli/releases/tag/1.10.0
 [1.9.1]: https://github.com/seclai/seclai-cli/releases/tag/1.9.1
 [1.9.0]: https://github.com/seclai/seclai-cli/releases/tag/1.9.0

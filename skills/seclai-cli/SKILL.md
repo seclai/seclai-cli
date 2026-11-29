@@ -57,7 +57,9 @@ Two modes:
 2. **SSO** — `seclai auth login` for browser-based OAuth2/PKCE. Tokens are cached
    locally and refreshed automatically.
 
-Override the API host with `SECLAI_API_URL` (default `https://api.seclai.com`).
+With SSO, the API host is the profile's `api_url` (set by `seclai configure sso`),
+else `https://api.seclai.com`; an API key goes to `https://api.seclai.com`.
+`SECLAI_API_URL` overrides both.
 
 ## Global options
 

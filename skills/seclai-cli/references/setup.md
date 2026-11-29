@@ -16,7 +16,7 @@ different path entirely and needs none of this.
 ## Profiles
 
 ```bash
-seclai configure sso [--profile-name <name>]   # interactive: domain, client ID, region, account ID
+seclai configure sso [--profile-name <name>]   # interactive: domain, client ID, region, account ID, API URL
 seclai configure list                          # every configured profile
 ```
 

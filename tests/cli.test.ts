@@ -243,6 +243,8 @@ const mockState = vi.hoisted(() => {
     /** Thrown once by the next runStreamingAgentAndWait or runAgentAndPoll call. */
     nextRunError: undefined as unknown,
     modelListResponse: { models: [] } as unknown,
+    /** Lets the next clients build without an API key, as the real SDK does for SSO. */
+    allowSso: false,
   };
 });
 
@@ -334,7 +336,7 @@ vi.mock("@seclai/sdk", () => {
       mockState.instances.push(this as unknown as SeclaiMock);
 
       const envKey = (globalThis as any).process?.env?.SECLAI_API_KEY;
-      if (!opts.apiKey && !envKey) {
+      if (!opts.apiKey && !envKey && !mockState.allowSso) {
         throw new SeclaiConfigurationError("Missing API key");
       }
 
@@ -609,6 +611,7 @@ vi.mock("@seclai/sdk", () => {
     DEFAULT_SSO_DOMAIN: "auth.seclai.com",
     DEFAULT_SSO_CLIENT_ID: "test-client-id",
     DEFAULT_SSO_REGION: "us-west-2",
+    SECLAI_API_URL: "https://api.seclai.com",
     // `api-version set` checks the date against this, so the mock has to carry
     // it — mirroring the real export rather than inventing values.
     SeclaiApiVersion: {
@@ -701,6 +704,7 @@ beforeEach(() => {
   mockState.nextEvents = undefined;
   mockState.nextRunError = undefined;
   mockState.modelListResponse = { models: [] };
+  mockState.allowSso = false;
   delete process.env.SECLAI_API_VERSION;
 });
 
@@ -2099,6 +2103,313 @@ describe("seclai CLI", () => {
     } finally {
       await rm(tmpDir, { recursive: true });
     }
+  });
+});
+
+describe("seclai CLI — profile api_url (#23)", () => {
+  const ENV_KEYS = ["SECLAI_API_URL", "SECLAI_API_KEY", "SECLAI_PROFILE", "SECLAI_CONFIG_DIR"] as const;
+  let saved: Record<string, string | undefined> = {};
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    saved = {};
+    for (const k of ENV_KEYS) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), "seclai-apiurl-"));
+    return async () => {
+      for (const k of ENV_KEYS) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+      await rm(tmpDir, { recursive: true, force: true });
+    };
+  });
+
+  /** The base URL and profile a client built with SSO credentials (no API key) gets. */
+  async function clientFor(config: string | undefined, args: string[]): Promise<{ baseUrl?: string; profile?: string }> {
+    if (config !== undefined) await writeFile(path.join(tmpDir, "config"), config);
+    mockState.allowSso = true;
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--config-dir", tmpDir, ...args, "sources", "list"], io.rt);
+    expect(io.exitCode, io.stderr).toBe(0);
+    return newestClient().opts as { baseUrl?: string; profile?: string };
+  }
+
+  async function baseUrlFor(config: string | undefined, args: string[]): Promise<unknown> {
+    return (await clientFor(config, args)).baseUrl;
+  }
+
+  test("no config and no SECLAI_API_URL calls production", async () => {
+    expect(await baseUrlFor(undefined, [])).toBe("https://api.seclai.com");
+  });
+
+  test("a profile's api_url is the base URL", async () => {
+    const config = "[profile dev]\nsso_domain = auth.dev.example\napi_url = https://api.dev.example\n";
+    expect(await baseUrlFor(config, ["--profile", "dev"])).toBe("https://api.dev.example");
+  });
+
+  test("SECLAI_PROFILE selects the profile whose api_url is used", async () => {
+    process.env.SECLAI_PROFILE = "dev";
+    const config = "[profile dev]\napi_url = https://api.dev.example\n";
+    expect(await baseUrlFor(config, [])).toBe("https://api.dev.example");
+  });
+
+  test("SECLAI_API_URL overrides the profile's api_url", async () => {
+    process.env.SECLAI_API_URL = "https://api.env.example";
+    const config = "[profile dev]\napi_url = https://api.dev.example\n";
+    expect(await baseUrlFor(config, ["--profile", "dev"])).toBe("https://api.env.example");
+  });
+
+  test("a named profile inherits api_url from [default], and its own wins", async () => {
+    const config =
+      "[default]\napi_url = https://api.default.example\n\n" +
+      "[profile a]\nsso_domain = x\n\n" +
+      "[profile b]\napi_url = https://api.b.example\n";
+    expect(await baseUrlFor(config, ["--profile", "a"])).toBe("https://api.default.example");
+    expect(await baseUrlFor(config, ["--profile", "b"])).toBe("https://api.b.example");
+  });
+
+  test("an API key never goes to the profile's api_url", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\napi_url = https://api.dev.example\n");
+    const { runCli } = await importCli();
+    for (const run of [
+      () => runCli(["node", "seclai", "--api-key", "k", "--config-dir", tmpDir, "sources", "list"], makeRuntime().rt),
+      async () => {
+        process.env.SECLAI_API_KEY = "env-key";
+        await runCli(["node", "seclai", "--config-dir", tmpDir, "sources", "list"], makeRuntime().rt);
+      },
+    ]) {
+      await run();
+      expect((newestClient().opts as { baseUrl?: string }).baseUrl).toBe("https://api.seclai.com");
+    }
+  });
+
+  test("an empty SECLAI_PROFILE reaches the SDK as the default profile", async () => {
+    // The SDK reads SECLAI_PROFILE with `??`, so "" would select no section and
+    // its token would not belong to [default]'s api_url.
+    process.env.SECLAI_PROFILE = "";
+    const config = "[default]\napi_url = https://api.dev.example\n";
+    expect(await clientFor(config, [])).toMatchObject({ baseUrl: "https://api.dev.example", profile: "default" });
+  });
+
+  test("a trailing slash on api_url is dropped", async () => {
+    const config = "[default]\napi_url = https://api.dev.example//\n";
+    expect(await baseUrlFor(config, [])).toBe("https://api.dev.example");
+  });
+
+  test("a profile missing from the config does not inherit [default]", async () => {
+    // Matches the SDK's loadSsoProfile, which falls back to built-in defaults.
+    const config = "[default]\napi_url = https://api.default.example\n";
+    expect(await baseUrlFor(config, ["--profile", "nope"])).toBe("https://api.seclai.com");
+  });
+
+  test("a 401 on an SSO token names the SSO domain and the API URL", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[profile dev]\nsso_domain = auth.dev.example\n");
+    mockSsoFns.loadSsoProfile.mockResolvedValueOnce({
+      ssoDomain: "auth.dev.example",
+      ssoClientId: "c",
+      ssoRegion: "us-west-2",
+      ssoAccountId: undefined,
+    });
+    mockState.allowSso = true;
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIStatusError({
+      message: "API_NOT_AUTHENTICATED",
+      statusCode: 401,
+      method: "GET",
+      url: "https://api.seclai.com/sources/",
+      responseText: "Invalid access token",
+    });
+
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--profile", "dev", "--config-dir", tmpDir, "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("status: 401");
+    expect(io.stderr).toContain('profile "dev" signs in through SSO domain auth.dev.example');
+    expect(io.stderr).toContain("rejected by https://api.seclai.com (the built-in default)");
+    expect(io.stderr).toContain(`seclai --config-dir ${tmpDir} configure sso --profile-name dev`);
+    expect(mockSsoFns.loadSsoProfile).toHaveBeenCalledWith(tmpDir, "dev");
+  });
+
+  test("the suggested configure command quotes a --config-dir with a space", async () => {
+    const spaced = path.join(tmpDir, "My Configs");
+    mockState.allowSso = true;
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIStatusError({
+      message: "API_NOT_AUTHENTICATED",
+      statusCode: 401,
+      method: "GET",
+      url: "https://api.seclai.com/sources/",
+      responseText: "Invalid access token",
+    });
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--config-dir", spaced, "--profile", "dev", "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain(`seclai --config-dir '${spaced}' configure sso --profile-name dev`);
+  });
+
+  test("a 401 on an SSO token sent to SECLAI_API_URL says to change SECLAI_API_URL", async () => {
+    process.env.SECLAI_API_URL = "https://api.seclai.com";
+    mockState.allowSso = true;
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIStatusError({
+      message: "API_NOT_AUTHENTICATED",
+      statusCode: 401,
+      method: "GET",
+      url: "https://api.seclai.com/sources/",
+      responseText: "Invalid access token",
+    });
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--config-dir", tmpDir, "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("rejected by https://api.seclai.com (from SECLAI_API_URL)");
+    expect(io.stderr).toContain("change or unset SECLAI_API_URL");
+    expect(io.stderr).not.toContain("configure sso");
+  });
+
+  test("a 401 on an API key gets no SSO hint", async () => {
+    const sdk = await import("@seclai/sdk");
+    mockState.nextListSourcesError = new (sdk as any).SeclaiAPIStatusError({
+      message: "Unauthorized",
+      statusCode: 401,
+      method: "GET",
+      url: "https://api.seclai.com/sources/",
+      responseText: "nope",
+    });
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    await runCli(["node", "seclai", "--api-key", "k", "--config-dir", tmpDir, "sources", "list"], io.rt);
+
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).not.toContain("SSO domain");
+  });
+
+  async function configureSso(answers: string[], profileName = "dev"): Promise<ReturnType<typeof makeRuntime>> {
+    const { runCli } = await importCli();
+    const io = makeRuntime();
+    const stdin = new PassThrough();
+    (io.rt as { stdin: NodeJS.ReadableStream }).stdin = stdin;
+    // One line per prompt, fed as each prompt appears: each prompt opens its own
+    // readline, which would swallow lines written ahead of it.
+    let i = 0;
+    const writeErr = io.rt.writeErr;
+    io.rt.writeErr = (t: string) => {
+      writeErr(t);
+      if (t.endsWith(": ") && i < answers.length) {
+        const answer = answers[i++]!;
+        setImmediate(() => stdin.write(`${answer}\n`));
+      }
+    };
+    await runCli(["node", "seclai", "--config-dir", tmpDir, "configure", "sso", "--profile-name", profileName], io.rt);
+    return io;
+  }
+
+  test("configure sso writes a non-default api_url to the profile", async () => {
+    const io = await configureSso(["auth.dev.example", "", "", "", "https://api.dev.example/"]);
+    expect(io.exitCode, io.stderr).toBe(0);
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).toContain("[profile dev]");
+    expect(config).toContain("sso_domain = auth.dev.example");
+    expect(config).toContain("api_url = https://api.dev.example\n");
+    expect(JSON.parse(io.stdout).api_url).toBe("https://api.dev.example");
+  });
+
+  test("configure sso leaves a default api_url out of [default]", async () => {
+    const io = await configureSso(["auth.dev.example", "", "", "", ""], "default");
+    expect(io.exitCode, io.stderr).toBe(0);
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).not.toContain("api_url");
+    expect(JSON.parse(io.stdout).api_url).toBe("https://api.seclai.com");
+  });
+
+  test("configure sso writes the production api_url when [default] has another one", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\nsso_domain = auth.dev.example\napi_url = https://api.dev.example\n");
+    const io = await configureSso(["", "", "", "", ""], "prod");
+    expect(io.exitCode, io.stderr).toBe(0);
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).toContain(
+      "[profile prod]\nsso_domain = auth.seclai.com\nsso_client_id = test-client-id\nsso_region = us-west-2\nsso_account_id =\napi_url = https://api.seclai.com\n",
+    );
+    expect(JSON.parse(io.stdout).api_url).toBe("https://api.seclai.com");
+    expect(await baseUrlFor(undefined, ["--profile", "prod"])).toBe("https://api.seclai.com");
+  });
+
+  test("configure sso writes a profile's values that match [default], so it keeps them when [default] changes", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\nsso_domain = auth.dev.example\napi_url = https://api.dev.example\n");
+    expect((await configureSso(["auth.dev.example", "", "", "", "https://api.dev.example"], "devcopy")).exitCode).toBe(0);
+    expect((await configureSso(["", "", "", "", ""], "default")).exitCode).toBe(0);
+    expect(await baseUrlFor(undefined, ["--profile", "devcopy"])).toBe("https://api.dev.example");
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).toContain("[profile devcopy]\nsso_domain = auth.dev.example\n");
+  });
+
+  test("a named profile set to the built-in defaults keeps them when [default] changes later", async () => {
+    expect((await configureSso(["", "", "", "", ""], "prod")).exitCode).toBe(0);
+    expect((await configureSso(["auth.dev.example", "", "", "", "https://api.dev.example"], "default")).exitCode).toBe(0);
+    expect(await baseUrlFor(undefined, ["--profile", "prod"])).toBe("https://api.seclai.com");
+  });
+
+  test("configure sso does not match a longer profile name that starts with the same header", async () => {
+    expect((await configureSso(["auth.dev.example", "", "", "", "https://api.dev.example"], "foo] x")).exitCode).toBe(0);
+    expect((await configureSso(["auth.stage.example", "", "", "", ""], "foo")).exitCode).toBe(0);
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).toContain("[profile foo] x]\nsso_domain = auth.dev.example\n");
+    expect(config).toContain("[profile foo]\nsso_domain = auth.stage.example\n");
+  });
+
+  test("configure sso stops a named profile inheriting [default]'s sso_account_id", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\nsso_account_id = prod-acct\n");
+    const io = await configureSso(["auth.dev.example", "", "", "", "https://api.dev.example"]);
+    expect(io.exitCode, io.stderr).toBe(0);
+    const { readProfileKeys } = await import("../src/helpers");
+    // Empty reads as unset in the SDK (`|| undefined`), instead of inheriting prod-acct.
+    expect(readProfileKeys(tmpDir, "dev").sso_account_id).toBe("");
+    expect(JSON.parse(io.stdout)).not.toHaveProperty("sso_account_id");
+  });
+
+  test("configure sso keeps [default] when its only key is the cached sso_account_id", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\nsso_account_id = acct-1\n");
+    const io = await configureSso(["", "", "", "", ""], "default");
+    expect(io.exitCode, io.stderr).toBe(0);
+    expect(await readFile(path.join(tmpDir, "config"), "utf-8")).toBe("[default]\nsso_account_id = acct-1\n");
+  });
+
+  test("configure sso rewrites [default] to the built-in defaults when it has keys", async () => {
+    await writeFile(path.join(tmpDir, "config"), "[default]\napi_url = https://api.dev.example\n");
+    const io = await configureSso(["", "", "", "", ""], "default");
+    expect(io.exitCode, io.stderr).toBe(0);
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).not.toContain("api_url");
+    expect(await baseUrlFor(undefined, [])).toBe("https://api.seclai.com");
+  });
+
+  test("configure sso replaces a section whose api_url holds an IPv6 address", async () => {
+    await writeFile(
+      path.join(tmpDir, "config"),
+      "[profile dev]\napi_url = http://[::1]:8000\n\n[profile other]\nsso_domain = o.example\n",
+    );
+    const io = await configureSso(["auth.dev.example", "", "", "", "http://[::1]:9000"]);
+    expect(io.exitCode, io.stderr).toBe(0);
+    const config = await readFile(path.join(tmpDir, "config"), "utf-8");
+    expect(config).toBe(
+      "[profile dev]\nsso_domain = auth.dev.example\nsso_client_id = test-client-id\nsso_region = us-west-2\nsso_account_id =\napi_url = http://[::1]:9000\n[profile other]\nsso_domain = o.example\n",
+    );
+  });
+
+  test.each(["ftp://api.dev.example", "not a url"])("configure sso rejects API URL %s", async (url) => {
+    const io = await configureSso(["auth.dev.example", "", "", "", url]);
+    expect(io.exitCode).toBe(1);
+    expect(io.stderr).toContain("Invalid API URL");
+    expect(existsSync(path.join(tmpDir, "config"))).toBe(false);
   });
 });
 

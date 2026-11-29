@@ -2,17 +2,19 @@ import { Command, InvalidArgumentError, Option } from "commander";
 import { readFile } from "node:fs/promises";
 import { createWriteStream, readFileSync } from "node:fs";
 import { once } from "node:events";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import process from "node:process";
 
 import {
+  SECLAI_API_URL,
   Seclai,
   SeclaiAPIStatusError,
   SeclaiAPIValidationError,
   SeclaiConfigurationError,
   SeclaiStreamingError,
+  loadSsoProfile,
 } from "@seclai/sdk";
 
 /**
@@ -142,6 +144,142 @@ export function getCliVersion(): string {
   }
 }
 
+/**
+ * Resolve the profile name and config directory: flag, then environment, then
+ * the default. An empty `SECLAI_PROFILE` counts as unset. {@link createClient}
+ * hands this name to the SDK, so the profile whose `api_url` is called is the
+ * one whose SSO token is sent.
+ *
+ * @param opts - Global CLI options.
+ * @returns The profile name and the config directory.
+ */
+export function resolveProfile(opts: GlobalOptions): { profileName: string; configDir: string } {
+  const profileName = opts.profile || process.env.SECLAI_PROFILE || "default";
+  let configDir = opts.configDir || process.env.SECLAI_CONFIG_DIR;
+  if (!configDir) {
+    const home = process.env.HOME ?? process.env.USERPROFILE;
+    if (home && home.trim() !== "") {
+      configDir = join(home, ".seclai");
+    } else {
+      configDir = join(process.cwd(), ".seclai");
+    }
+  }
+  return { profileName, configDir };
+}
+
+/**
+ * Read one profile's keys from `<configDir>/config`, parsed by the same rules as
+ * the SDK's `loadSsoProfile`: a named profile with a section inherits the keys
+ * it leaves unset from `[default]`, and a profile with no section gets none. A
+ * missing or unreadable file reads as an empty profile.
+ *
+ * The SDK reads only the `sso_*` keys and does not export its parser, so the
+ * CLI reads `api_url` itself.
+ */
+export function readProfileKeys(configDir: string, profileName: string): Record<string, string> {
+  let content: string;
+  try {
+    content = readFileSync(join(configDir, "config"), "utf-8");
+  } catch {
+    return {};
+  }
+  const sections: Record<string, Record<string, string>> = {};
+  let current: string | null = null;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const header = line.match(/^\[(.+)\]$/);
+    if (header) {
+      const raw = header[1]!.trim();
+      current = raw.startsWith("profile ") ? raw.slice("profile ".length).trim() : raw;
+      sections[current] ??= {};
+      continue;
+    }
+    if (current !== null) {
+      const eq = line.indexOf("=");
+      if (eq > 0) sections[current]![line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+    }
+  }
+  const defaults = sections["default"] ?? {};
+  if (profileName === "default") return defaults;
+  const own = sections[profileName];
+  return own ? { ...defaults, ...own } : {};
+}
+
+export type BaseUrlSource = "env" | "profile" | "default";
+
+/**
+ * Resolve the API base URL: a non-empty `SECLAI_API_URL`, then, when signing in
+ * with SSO, the profile's `api_url`, then the production default. An API key is
+ * not tied to a profile, so it never goes to the profile's `api_url`. Trailing
+ * slashes are dropped, so paths join onto the URL cleanly.
+ *
+ * @param opts - Global CLI options (selects the profile and config directory).
+ * @param sso - Whether the request carries the profile's SSO token.
+ * @returns The URL and where it came from.
+ */
+export function resolveBaseUrl(opts: GlobalOptions, sso: boolean): { url: string; source: BaseUrlSource } {
+  const trim = (u: string) => u.replace(/\/+$/, "");
+  const envUrl = process.env.SECLAI_API_URL;
+  if (envUrl && envUrl.length > 0) return { url: trim(envUrl), source: "env" };
+  if (sso) {
+    const { profileName, configDir } = resolveProfile(opts);
+    const profileUrl = readProfileKeys(configDir, profileName)["api_url"];
+    if (profileUrl) return { url: trim(profileUrl), source: "profile" };
+  }
+  return { url: SECLAI_API_URL, source: "default" };
+}
+
+/**
+ * The advice for an SSO token that an API rejected: the token's SSO domain and
+ * the API URL may belong to different environments.
+ *
+ * @param configDirFlag - The `--config-dir` given, repeated in the suggested command.
+ */
+export function ssoMismatchHint(
+  profileName: string,
+  ssoDomain: string,
+  baseUrl: string,
+  source: BaseUrlSource,
+  configDirFlag?: string,
+): string {
+  const lead = `hint: profile "${profileName}" signs in through SSO domain ${ssoDomain}, and its token was rejected by ${baseUrl}`;
+  if (source === "env") {
+    // SECLAI_API_URL wins over api_url, so setting api_url would change nothing.
+    return (
+      `${lead} (from SECLAI_API_URL).\n` +
+      `      If they belong to different environments, change or unset SECLAI_API_URL.\n`
+    );
+  }
+  // Quoted for a POSIX shell, so the command can be pasted as printed.
+  const q = (v: string) => (/^[A-Za-z0-9_./-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`);
+  const args = [
+    ...(configDirFlag !== undefined ? [`--config-dir ${q(configDirFlag)}`] : []),
+    "configure sso",
+    ...(profileName === "default" ? [] : [`--profile-name ${q(profileName)}`]),
+  ];
+  const from = source === "profile" ? `from api_url in profile "${profileName}"` : "the built-in default";
+  return (
+    `${lead} (${from}).\n` +
+    `      If they belong to different environments, set the profile's api_url (\`seclai ${args.join(" ")}\`) or SECLAI_API_URL.\n`
+  );
+}
+
+/**
+ * What the last {@link createClient} call in this run resolved, so {@link run}
+ * can name the SSO domain and API URL when the API rejects an SSO token.
+ */
+let clientContext:
+  | {
+      profileName: string;
+      configDir: string;
+      configDirFlag: string | undefined;
+      baseUrl: string;
+      source: BaseUrlSource;
+      sso: boolean;
+    }
+  | undefined;
+
 /** Create a {@link Seclai} SDK client from global CLI options and environment variables. */
 export function createClient(opts: GlobalOptions): Seclai {
   const seclaiOpts: {
@@ -180,7 +318,6 @@ export function createClient(opts: GlobalOptions): Seclai {
   }
 
   if (opts.apiKey !== undefined) seclaiOpts.apiKey = opts.apiKey;
-  if (opts.profile !== undefined) seclaiOpts.profile = opts.profile;
   if (opts.configDir !== undefined) seclaiOpts.configDir = opts.configDir;
   if (opts.accountId !== undefined) seclaiOpts.accountId = opts.accountId;
 
@@ -209,8 +346,17 @@ export function createClient(opts: GlobalOptions): Seclai {
   if (version !== undefined) seclaiOpts.apiVersion = version;
   if (opts.allowUnknownApiVersion) seclaiOpts.allowUnknownApiVersion = true;
 
-  const envUrl = process.env.SECLAI_API_URL;
-  seclaiOpts.baseUrl = envUrl && envUrl.length > 0 ? envUrl : "https://api.seclai.com";
+  // The SDK uses SSO when no API key reaches it: neither --api-key nor a
+  // non-empty SECLAI_API_KEY (its credential chain tests truthiness).
+  const sso = !opts.apiKey && !process.env.SECLAI_API_KEY;
+  const { profileName, configDir } = resolveProfile(opts);
+  // The SDK reads `SECLAI_PROFILE` with `??`, so an empty one would make it load
+  // profile "" while the base URL came from "default". Passing the name makes
+  // the token's profile and the URL's profile the same.
+  seclaiOpts.profile = profileName;
+  const base = resolveBaseUrl(opts, sso);
+  seclaiOpts.baseUrl = base.url;
+  clientContext = { profileName, configDir, configDirFlag: opts.configDir, baseUrl: base.url, source: base.source, sso };
 
   return new Seclai(seclaiOpts);
 }
@@ -315,11 +461,29 @@ export function printError(rt: CliRuntime, err: unknown): void {
 
 /** Execute `main`, catching errors and routing them to {@link printError}. */
 export async function run(rt: CliRuntime, main: () => Promise<void>): Promise<void> {
+  clientContext = undefined;
   try {
     await main();
   } catch (err) {
     printError(rt, err);
     rt.setExitCode(1);
+    await printSsoMismatchHint(rt, err);
+  }
+}
+
+/**
+ * After a 401 on an SSO token, name the profile's SSO domain and the API URL
+ * that rejected it. A dev token sent to production fails this way, and the
+ * API's message does not say so.
+ */
+async function printSsoMismatchHint(rt: CliRuntime, err: unknown): Promise<void> {
+  const ctx = clientContext;
+  if (!ctx?.sso || !(err instanceof SeclaiAPIStatusError) || err.statusCode !== 401) return;
+  try {
+    const profile = await loadSsoProfile(ctx.configDir, ctx.profileName);
+    rt.writeErr(ssoMismatchHint(ctx.profileName, profile.ssoDomain, ctx.baseUrl, ctx.source, ctx.configDirFlag));
+  } catch {
+    // The error itself is already printed; a hint we cannot build is skipped.
   }
 }
 
