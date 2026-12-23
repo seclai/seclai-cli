@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Seclai CLI Docs (v1.10.1)</title>
+  <title>Seclai CLI Docs (v1.11.0)</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -98,7 +98,7 @@
   <div class="wrap">
     <header>
       <h1>Seclai CLI</h1>
-      <p class="meta">Version: <code>1.10.1</code> · Generated command reference from <code>--help</code> output</p>
+      <p class="meta">Version: <code>1.11.0</code> · Generated command reference from <code>--help</code> output</p>
     </header>
     <div class="layout">
       <nav aria-label="Table of contents">
@@ -276,7 +276,7 @@
 <h2 class="section-title"><a class="anchor" href="#overview">Overview</a></h2>
 <pre class="code"><code>Usage: seclai [options] [command]
 
-Seclai Command Line Interface (v1.10.1)
+Seclai Command Line Interface (v1.11.0)
 
 Manage agents, knowledge bases, sources, memory banks, evaluations, and more
 from the terminal.
@@ -372,7 +372,13 @@ Commands:
                                      create_missing_resources for the resources
                                      it needs.
   get &lt;agentId&gt;                      Get an agent by ID.
-  update [options] &lt;agentId&gt;         Update an agent.
+  update [options] &lt;agentId&gt;         Update an agent. A change to the workflow
+                                     (agent_definition) or the
+                                     prompt_model_auto_* settings saves a
+                                     version; auto_promote: false keeps it from
+                                     going live, and needs expected_change_id.
+                                     Other fields, such as name and the run
+                                     limits, take effect at once either way.
   delete &lt;agentId&gt;                   Delete an agent.
   disable &lt;agentId&gt;                  Pause an agent across every trigger path
                                      (API, schedule, email, sub-agent calls).
@@ -383,9 +389,13 @@ Commands:
                                      create from.
   triggers                           Agent trigger configuration.
   run [options] &lt;agentId&gt;            Run an agent. Use --stream/--events/--poll
-                                     for different modes.
+                                     for different modes. Set version_id in the
+                                     body to run a version ID, a version tag or
+                                     latest instead of the live version.
   runs                               Manage agent runs.
   def                                Agent definition (step workflow).
+  versions                           Agent versions: list, promote and tag them.
+                                     Needs a plan with agent versioning.
   export [options] &lt;agentId&gt;         Export an agent definition as a portable
                                      JSON snapshot.
   preview-import [options]           Validate an agent_definition payload
@@ -454,7 +464,10 @@ Options:
 <h2 class="section-title"><a class="anchor" href="#agents-update">agents update</a></h2>
 <pre class="code"><code>Usage: seclai agents update [options] &lt;agentId&gt;
 
-Update an agent.
+Update an agent. A change to the workflow (agent_definition) or the
+prompt_model_auto_* settings saves a version; auto_promote: false keeps it from
+going live, and needs expected_change_id. Other fields, such as name and the run
+limits, take effect at once either way.
 
 Arguments:
   agentId             Agent ID.
@@ -484,7 +497,9 @@ Options:
 <h2 class="section-title"><a class="anchor" href="#agents-run">agents run</a></h2>
 <pre class="code"><code>Usage: seclai agents run [options] &lt;agentId&gt;
 
-Run an agent. Use --stream/--events/--poll for different modes.
+Run an agent. Use --stream/--events/--poll for different modes. Set version_id
+in the body to run a version ID, a version tag or latest instead of the live
+version.
 
 Arguments:
   agentId                 Agent ID.
@@ -535,8 +550,8 @@ Commands:
   list [options] &lt;agentId&gt;                              List runs for an agent.
   get [options] &lt;runId&gt;                                 Get a specific run.
   delete &lt;runId&gt;                                        Deprecated alias for &#39;runs cancel&#39;. The API has no delete-a-run operation.
-  cancel &lt;runId&gt;                                        Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent&#39;s call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result.
-  search [options]                                      Search agent runs.
+  cancel &lt;runId&gt;                                        Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent&#39;s call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result. An API key bound to an organization member who is not an owner or administrator can cancel only the runs that member started.
+  search [options]                                      Search agent runs. Set version_id in the body to keep only runs that started on one agent version.
   download-attachment [options] &lt;runId&gt; &lt;attachmentId&gt;  Download a file of an agent run, or one byte range of it. The attachmentId is the id of an entry in the run&#39;s or a step&#39;s attachments (`agents runs get`), or the URL-safe-base64 storage key that webhook and email links carry. Offsets are zero-based: --range-start alone reads to the end of the file, with --range-end (inclusive) it reads that span, and --range-suffix alone reads the last that many bytes. A range of an empty file returns the whole (empty) file; a range starting at or past the end of a non-empty file fails with status 416, and the error&#39;s content-range line (bytes */&lt;size&gt;) gives the file&#39;s size.
   eval-results [options] &lt;agentId&gt; &lt;runId&gt;              List evaluation results for a run.
   help [command]                                        display help for command
@@ -557,6 +572,8 @@ Options:
   --limit &lt;n&gt;        Page size.
   --status &lt;status&gt;  Filter by run status (e.g. queued, processing, completed,
                      failed, cancelled).
+  --version-id &lt;id&gt;  Keep only runs that started on this agent version (a
+                     version ID, not a tag).
   -h, --help         display help for command
 </code></pre>
 </section>
@@ -597,7 +614,9 @@ Options:
 Cancel an agent run that has not ended: queued, pending, processing,
 waiting_human or waiting_scheduled. Cancelling a run that another agent&#39;s
 call_agent step is still waiting for also ends the outermost calling run, and
-every run below it that has not reported its result.
+every run below it that has not reported its result. An API key bound to an
+organization member who is not an owner or administrator can cancel only the
+runs that member started.
 
 Arguments:
   runId       Run ID.
@@ -611,7 +630,8 @@ Options:
 <h2 class="section-title"><a class="anchor" href="#agents-runs-search">agents runs search</a></h2>
 <pre class="code"><code>Usage: seclai agents runs search [options]
 
-Search agent runs.
+Search agent runs. Set version_id in the body to keep only runs that started on
+one agent version.
 
 Options:
   --json &lt;json&gt;       Search body JSON. Use &#39;-&#39; to read from stdin.
@@ -649,8 +669,13 @@ Options:
   -h, --help                  display help for command
 
 Commands:
-  get &lt;agentId&gt;               Get agent definition.
-  update [options] &lt;agentId&gt;  Update agent definition.
+  get [options] &lt;agentId&gt;     Get agent definition: the latest version, or the
+                              one --version-id names.
+  update [options] &lt;agentId&gt;  Update agent definition. The body takes definition
+                              and expected_change_id, the latest_change_id from
+                              &#39;agents def get&#39;; the update is refused with a 409
+                              when a newer version exists. auto_promote: false
+                              saves the version without making it live.
   help [command]              display help for command
 </code></pre>
 </section>
@@ -659,13 +684,15 @@ Commands:
 <h2 class="section-title"><a class="anchor" href="#agents-def-get">agents def get</a></h2>
 <pre class="code"><code>Usage: seclai agents def get [options] &lt;agentId&gt;
 
-Get agent definition.
+Get agent definition: the latest version, or the one --version-id names.
 
 Arguments:
-  agentId     Agent ID.
+  agentId                 Agent ID.
 
 Options:
-  -h, --help  display help for command
+  --version-id &lt;version&gt;  Version to read: a version ID, a version tag, live or
+                          latest.
+  -h, --help              display help for command
 </code></pre>
 </section>
 
@@ -673,7 +700,10 @@ Options:
 <h2 class="section-title"><a class="anchor" href="#agents-def-update">agents def update</a></h2>
 <pre class="code"><code>Usage: seclai agents def update [options] &lt;agentId&gt;
 
-Update agent definition.
+Update agent definition. The body takes definition and expected_change_id, the
+latest_change_id from &#39;agents def get&#39;; the update is refused with a 409 when a
+newer version exists. auto_promote: false saves the version without making it
+live.
 
 Arguments:
   agentId             Agent ID.
@@ -1827,6 +1857,8 @@ Options:
   --limit &lt;n&gt;         Page size.
   --status &lt;status&gt;   Keep only one result status.
   --flagged-only      Keep only flagged results.
+  --version-id &lt;id&gt;   Keep only results from runs that started on this agent
+                      version (a version ID, not a tag).
   --time-from &lt;time&gt;  Earliest time, ISO 8601.
   --time-to &lt;time&gt;    Latest time, ISO 8601.
   -h, --help          display help for command
@@ -1897,6 +1929,8 @@ Options:
   --status &lt;status&gt;   Keep only one result status.
   --flagged-only      Keep only flagged results.
   --step &lt;stepId&gt;     Keep only results for this agent step.
+  --version-id &lt;id&gt;   Keep only results from runs that started on this agent
+                      version (a version ID, not a tag).
   --time-from &lt;time&gt;  Earliest time, ISO 8601.
   --time-to &lt;time&gt;    Latest time, ISO 8601.
   -h, --help          display help for command
@@ -1917,6 +1951,8 @@ Options:
   --limit &lt;n&gt;         Page size.
   --status &lt;status&gt;   Keep only one result status.
   --step &lt;stepId&gt;     Keep only runs for this agent step.
+  --version-id &lt;id&gt;   Keep only summaries from runs that started on this agent
+                      version (a version ID, not a tag).
   --time-from &lt;time&gt;  Earliest time, ISO 8601.
   --time-to &lt;time&gt;    Latest time, ISO 8601.
   -h, --help          display help for command
@@ -2370,6 +2406,10 @@ Options:
   --status &lt;status&gt;            Filter by status.
   --agent-id &lt;id&gt;              Keep only alerts for this agent.
   --source-connection-id &lt;id&gt;  Keep only alerts for this source connection.
+  --version-id &lt;id&gt;            Keep only alerts about a run that started on this
+                               agent version, or that count only its runs,
+                               including some that the list without this flag
+                               leaves out (a version ID, not a tag).
   --time-from &lt;time&gt;           Earliest time, ISO 8601.
   --time-to &lt;time&gt;             Latest time, ISO 8601.
   -h, --help                   display help for command
@@ -2758,10 +2798,11 @@ Commands:
                                        folder it watches. Changing the folder
                                        resets the sync cursor, so files already
                                        in the new folder do not fire triggers.
-  disconnect &lt;connectionId&gt;            Revoke a connection&#39;s tokens and stop its
-                                       change notifications, keeping the
-                                       connection so it can be reconnected from
-                                       the app.
+  disconnect &lt;connectionId&gt;            Clear a connection&#39;s stored tokens,
+                                       without revoking the grant at the
+                                       provider, and stop its change
+                                       notifications, keeping the connection so
+                                       it can be reconnected from the app.
   delete &lt;connectionId&gt;                Delete a connection. Refused with a 409
                                        while an agent trigger or a content
                                        source still depends on it.
@@ -2834,8 +2875,9 @@ Options:
 <h2 class="section-title"><a class="anchor" href="#cloud-drives-disconnect">cloud-drives disconnect</a></h2>
 <pre class="code"><code>Usage: seclai cloud-drives disconnect [options] &lt;connectionId&gt;
 
-Revoke a connection&#39;s tokens and stop its change notifications, keeping the
-connection so it can be reconnected from the app.
+Clear a connection&#39;s stored tokens, without revoking the grant at the provider,
+and stop its change notifications, keeping the connection so it can be
+reconnected from the app.
 
 Arguments:
   connectionId  Cloud-drive connection ID.
@@ -3100,6 +3142,8 @@ Versions (each includes the changes of the ones before it):
   2026-11-09  `agents examples list` reads --query as a description of what the agent should do and ranks entries by how well they match it, best first, where older versions return only entries containing every word.
   2026-11-14  `agents run` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause.
   2026-11-19  `alerts configs create` accepts the agent alert type step_failure_continued.
+  2026-12-04  `evals non-manual-summary` rejects a --start-date after --end-date, or after today (UTC) when --end-date is omitted, with a 400 where it returned an all-zero summary.
+  2026-12-05  `agents def update`, and `agents create`, `agents update` or `agents preview-import` with an agent_definition that carries no exported_at, refuse a definition that newly enables provider tools, media generation or a cloud drive on a prompt_call whose model has no tool use, where older versions save it; and `models list` and `models get` list no tools for such a model.
 
 </code></pre>
 </section>
