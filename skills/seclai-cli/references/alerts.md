@@ -8,7 +8,7 @@ Model-catalog alerts are separate — see [models.md](models.md).
 ## Alerts
 
 ```bash
-seclai alerts list [--page N] [--limit N] [--status <status>] [--agent-id <id>] [--source-connection-id <id>] [--time-from ISO] [--time-to ISO]
+seclai alerts list [--page N] [--limit N] [--status <status>] [--agent-id <id>] [--source-connection-id <id>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai alerts get <alertId>
 seclai alerts status <alertId> --json '{"status":"resolved"}'
 seclai alerts comment <alertId> --json '{"comment":"Fixed the issue"}'

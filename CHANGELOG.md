@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.11.0] - 2026-12-22
+
+### Changed
+
+- Require `@seclai/sdk` 1.12.0
+- Say in the help of `agents runs cancel` that an API key bound to an organization member who is not an owner or administrator can cancel only the runs that member started. The `@seclai/sdk` 1.12.0 CHANGELOG lists this and the other API changes that apply on every API version, including the SDK methods, each behind a command here, that now refuse such a key
+
+### Added
+
+- Add `agents versions list`, `agents versions history` and `agents versions promote` to list an agent's versions, list the moves of its live version and tags, and make a version live, and `agents versions tags set`, `remove` and `list` to name a version with a tag. They need a plan with agent versioning
+- Add `--version-id` to `agents def get`, to read a version by its ID, a tag, `live` or `latest`, and to `agents runs list`, `alerts list`, `evals results list`, `evals agent-results` and `evals agent-runs`, to keep only what belongs to one version, by its ID
+- Describe `version_id` in the body of `agents run` and `agents runs search`, to run a version ID, a tag or `latest`, or search the runs of one version ID, and `auto_promote` and `expected_change_id` in the bodies of `agents update`, `agents def update` and `agents triggers slack-config`, `accepted-attachments` and `metadata-keys set`, to save a change without making it live
+- Accept `2026-12-04` and `2026-12-05` for `--api-version`, `SECLAI_API_VERSION` and `api-version set`. `api-version --help` and the README list what each version changes: `evals non-manual-summary` rejects a `--start-date` after `--end-date` with a 400; and an agent definition that newly enables tools its model cannot use is refused
+
+### Fixed
+
+- Show the body `agents def update` takes, `definition` and `expected_change_id`, in the README and the bundled skill, which showed `steps`
+- Say in the help of `cloud-drives disconnect`, the README and the bundled skill that it clears the stored tokens and does not revoke the grant at the provider. They said it revoked the tokens
+- Stop listing `--page` and `--limit` for `agents runs search` in the README, which the command does not take, and name `slack_command` among the triggers `agents triggers accepted-attachments` applies to
+
 ## [1.10.1] - 2026-11-29
 
 ### Added
@@ -289,6 +309,7 @@ _Stable release. No functional changes since 0.0.2._
 
 _Initial release._
 
+[1.11.0]: https://github.com/seclai/seclai-cli/releases/tag/1.11.0
 [1.10.1]: https://github.com/seclai/seclai-cli/releases/tag/1.10.1
 [1.10.0]: https://github.com/seclai/seclai-cli/releases/tag/1.10.0
 [1.9.1]: https://github.com/seclai/seclai-cli/releases/tag/1.9.1

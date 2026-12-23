@@ -64,6 +64,12 @@ type SeclaiMock = {
   getMetadataKeys: ReturnType<typeof vi.fn>;
   setMetadataKeys: ReturnType<typeof vi.fn>;
   listAgentExamples: ReturnType<typeof vi.fn>;
+  listAgentVersions: ReturnType<typeof vi.fn>;
+  listAgentVersionHistory: ReturnType<typeof vi.fn>;
+  promoteAgentVersion: ReturnType<typeof vi.fn>;
+  setAgentVersionTag: ReturnType<typeof vi.fn>;
+  removeAgentVersionTag: ReturnType<typeof vi.fn>;
+  listVersionTagNames: ReturnType<typeof vi.fn>;
   listEmailSourceRejections: ReturnType<typeof vi.fn>;
   // contents
   uploadFileToContent: ReturnType<typeof vi.fn>;
@@ -389,6 +395,12 @@ vi.mock("@seclai/sdk", () => {
     cancelAgentRun = vi.fn(async () => ({ ok: true }));
     searchAgentRuns = vi.fn(async () => ({ ok: true }));
     getAgentDefinition = vi.fn(async () => ({ ok: true }));
+    listAgentVersions = vi.fn(async () => ({ data: [] }));
+    listAgentVersionHistory = vi.fn(async () => ({ data: [] }));
+    promoteAgentVersion = vi.fn(async () => ({ data: [] }));
+    setAgentVersionTag = vi.fn(async () => ({ data: [] }));
+    removeAgentVersionTag = vi.fn(async () => ({ data: [] }));
+    listVersionTagNames = vi.fn(async () => ({ data: [] }));
     updateAgentDefinition = vi.fn(async () => ({ ok: true }));
     exportAgent = vi.fn(async () => ({ export_version: "2", agent: {} }));
     previewImportAgent = vi.fn(async () => ({ ok: true, agent_name: "n", step_count: 0 }));
@@ -1405,7 +1417,7 @@ describe("seclai CLI", () => {
 
     expect(io.exitCode).toBe(0);
     const client = firstClient();
-    expect(client.getAgentDefinition).toHaveBeenCalledWith("agent_1");
+    expect(client.getAgentDefinition).toHaveBeenCalledWith("agent_1", {});
   });
 
   test("agents export calls exportAgent with download=true by default", async () => {
@@ -3321,6 +3333,58 @@ describe("seclai CLI — SDK 1.7.0 surface", () => {
     expect(client?.setSlackTriggerConfig).not.toHaveBeenCalled();
   });
 
+  // --- SDK 1.12.0: agent versions ---
+
+  test.each<[string[], keyof SeclaiMock, unknown[]]>([
+    [["agents", "versions", "list", "a1"], "listAgentVersions", ["a1", {}]],
+    [["agents", "versions", "list", "a1", "--page", "2", "--limit", "5"], "listAgentVersions", ["a1", { page: 2, limit: 5 }]],
+    [["agents", "versions", "history", "a1"], "listAgentVersionHistory", ["a1", {}]],
+    [["agents", "versions", "history", "a1", "--page", "2", "--limit", "5"], "listAgentVersionHistory", ["a1", { page: 2, limit: 5 }]],
+    [["agents", "versions", "promote", "a1", "v1"], "promoteAgentVersion", ["a1", "v1"]],
+    [["agents", "versions", "tags", "list"], "listVersionTagNames", [{}]],
+    [["agents", "versions", "tags", "list", "--page", "2", "--limit", "5"], "listVersionTagNames", [{ page: 2, limit: 5 }]],
+    [["agents", "versions", "tags", "set", "a1", "staging", "v1"], "setAgentVersionTag", ["a1", "staging", "v1"]],
+    [["agents", "versions", "tags", "remove", "a1", "staging"], "removeAgentVersionTag", ["a1", "staging"]],
+  ])("%j calls %s and prints its result", async (args, method, expected) => {
+    const { client, io } = await ok(args);
+    expect(client[method]).toHaveBeenCalledTimes(1);
+    expect(client[method]).toHaveBeenCalledWith(...expected);
+    expect(JSON.parse(io.stdout)).toEqual({ data: [] });
+  });
+
+  test.each<[string[], keyof SeclaiMock, unknown[]]>([
+    [["agents", "def", "get", "a1"], "getAgentDefinition", ["a1", { versionId: "v1" }]],
+    [["agents", "runs", "list", "a1"], "listAgentRuns", ["a1", { versionId: "v1" }]],
+    [["alerts", "list"], "listAlerts", [{ versionId: "v1" }]],
+    [["evals", "results", "list", "c1"], "listEvaluationResults", ["c1", { versionId: "v1" }]],
+    [["evals", "agent-results", "a1"], "listAgentEvaluationResults", ["a1", { versionId: "v1" }]],
+    [["evals", "agent-runs", "a1"], "listEvaluationRuns", ["a1", { versionId: "v1" }]],
+  ])("%j passes --version-id", async (args, method, expected) => {
+    const { client } = await ok([...args, "--version-id", "v1"]);
+    expect(client[method]).toHaveBeenCalledWith(...expected);
+  });
+
+  test.each([
+    [["agents", "versions", "tags", "set", "a1", "..", "v1"]],
+    [["agents", "versions", "tags", "remove", "a1", ".."]],
+    [["agents", "versions", "tags", "remove", "a1", "."]],
+  ])("%j refuses a tag that is not a name", async (argv) => {
+    const { io, client } = await invoke(argv);
+    expect(io.exitCode).not.toBe(0);
+    expect(io.stderr).toContain("A tag starts with a letter or digit.");
+    expect(client).toBeUndefined();
+  });
+
+  test.each([[[]], [["--stream"]], [["--poll"]], [["--events"]]])("agents run %j sends version_id from the body", async (mode) => {
+    const body = { input: "hi", version_id: "staging" };
+    const { client } = await ok(["agents", "run", "a1", "--json", JSON.stringify(body), ...mode]);
+    const calls = [client.runAgent, client.runStreamingAgentAndWait, client.runAgentAndPoll, client.runStreamingAgent].flatMap(
+      (m) => m.mock.calls,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(0, 2)).toEqual(["a1", body]);
+  });
+
   // --- SDK 1.9.0: metadata keys and agents run options ---
 
   test("agents triggers metadata-keys get calls getMetadataKeys", async () => {
@@ -3899,6 +3963,14 @@ describe("seclai CLI — downloads (#15) and refused input (#17)", () => {
     [["search", "--query", "q", "--entity-type", ""], "search"],
     [["agents", "ai", "history", "agent_1", "--step-type", "llm", "--step-id", ""], "getAgentAiConversationHistory"],
     [["sources", "contents", "list", "src_1", "--status", ""], "listSourceContents"],
+    [["agents", "def", "get", "a1", "--version-id", ""], "getAgentDefinition"],
+    [["agents", "runs", "list", "a1", "--version-id", ""], "listAgentRuns"],
+    [["alerts", "list", "--version-id", ""], "listAlerts"],
+    [["evals", "results", "list", "c1", "--version-id", ""], "listEvaluationResults"],
+    [["evals", "agent-results", "a1", "--version-id", ""], "listAgentEvaluationResults"],
+    [["evals", "agent-runs", "a1", "--version-id", ""], "listEvaluationRuns"],
+    [["agents", "versions", "tags", "set", "a1", "", "v1"], "setAgentVersionTag"],
+    [["agents", "versions", "tags", "remove", "a1", " "], "removeAgentVersionTag"],
   ] as const)("%j refuses a blank filter", async (argv, method) => {
     const { io, client } = await invoke([...argv]);
     expect(io.exitCode).not.toBe(0);

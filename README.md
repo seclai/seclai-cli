@@ -223,6 +223,8 @@ prints the same list.
 | `2026-11-09` | `agents examples list` reads `--query` as a description of what the agent should do and ranks entries by how well they match it, best first, where older versions return only entries containing every word |
 | `2026-11-14` | `agents run` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause |
 | `2026-11-19` | `alerts configs create` accepts the agent alert type `step_failure_continued` |
+| `2026-12-04` | `evals non-manual-summary` rejects a `--start-date` after `--end-date`, or after today (UTC) when `--end-date` is omitted, with a 400 where it returned an all-zero summary |
+| `2026-12-05` | `agents def update`, and `agents create`, `agents update` or `agents preview-import` with an `agent_definition` that carries no `exported_at`, refuse a definition that newly enables provider tools, media generation or a cloud drive on a `prompt_call` whose model has no tool use, where older versions save it; and `models list` and `models get` list no tools for such a model |
 
 `2026-09-30` changes what `agents run` and `agents runs get` print: a script
 that parses `.output` as JSON to find a run's files should read `.attachments`
@@ -269,7 +271,7 @@ seclai agents callers <agentId>
 # Alias, sender allowlist, and inbound-handling flags for an EMAIL_RECEIVED trigger
 seclai agents triggers email-config <agentId> <triggerId> --json '{"alias":"support"}'
 
-# Named input attachments a dynamic_input or email_received trigger accepts.
+# Named input attachments a dynamic_input, email_received or slack_command trigger accepts.
 # Steps reference them as {{agent.attachments.<name>}}; min defaults to 0.
 seclai agents triggers accepted-attachments <agentId> <triggerId> \
   --json '{"accepted_attachments":[{"name":"invoice","content_types":["application/pdf"],"min":1,"max":1}]}'
@@ -351,11 +353,11 @@ when there is one; its `output` may already hold the answer.
 #### Agent Runs
 
 ```bash
-seclai agents runs list <agentId> [--page N] [--limit N]
+seclai agents runs list <agentId> [--page N] [--limit N] [--status <status>] [--version-id <id>]
 seclai agents runs get <runId> [--include-step-outputs]
 seclai agents runs cancel <runId>
 seclai agents runs delete <runId>   # deprecated alias for `runs cancel`
-seclai agents runs search [--page N] [--limit N] [--json '...']
+seclai agents runs search --json '{"query":"...","version_id":"<versionId>"}'   # version_id is optional
 seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N] [--paged]
 # Download a file of a run, or one byte range of it (zero-based; --range-end is
 # inclusive). attachmentId is the id of an attachments entry that `runs get`
@@ -368,9 +370,46 @@ seclai agents runs download-attachment <runId> <attachmentId> [--download-name <
 #### Agent Definition
 
 ```bash
-seclai agents def get <agentId>
-seclai agents def update <agentId> --json '{"steps":[...]}'
+# A version ID, a version tag, live or latest; without --version-id, the latest
+seclai agents def get <agentId> [--version-id <version>]
+# expected_change_id is the latest_change_id that `def get` returned
+seclai agents def update <agentId> --json '{"definition":{...},"expected_change_id":"<latest_change_id>"}'
 ```
+
+#### Agent Versions
+
+```bash
+# Newest first: which is live, which is latest, and the tags on each
+seclai agents versions list <agentId> [--page N] [--limit N]
+
+# Save a draft without making it live, run it, then make it live
+seclai agents def get <agentId> > def.json
+jq '{definition, expected_change_id: .latest_change_id, auto_promote: false}' def.json \
+  | seclai agents def update <agentId> --json-file -        # change_id is the new version
+seclai agents run <agentId> --json '{"input":"Hello","version_id":"<versionId>"}'
+seclai agents versions promote <agentId> <versionId>
+
+# Name a version with a tag, and run by the tag
+seclai agents versions tags set <agentId> staging <versionId>
+seclai agents run <agentId> --json '{"input":"Hello","version_id":"staging"}'
+seclai agents versions tags remove <agentId> staging
+seclai agents versions tags list                             # names used across the account
+
+# Every move of the live version and of tags, newest first
+seclai agents versions history <agentId> [--page N] [--limit N]
+```
+
+These commands, naming a version other than `live` to run or read, and
+`auto_promote: false` need a plan with agent versioning; without one the API
+answers 403. The `--version-id` filters on `agents runs list`, `alerts list`,
+`evals results list`, `evals agent-results` and `evals agent-runs` do not. They
+take a version ID, not a tag.
+
+A version holds the workflow, the trigger settings a run reads and the model
+upgrade and rollback settings. `auto_promote: false` also works in the body of
+`agents update` and of `agents triggers slack-config`, `accepted-attachments` and
+`metadata-keys set`, where it needs `expected_change_id`. Other fields, such as
+an agent's name or a Slack trigger's `alias`, take effect at once either way.
 
 #### Agent Export / Import
 
@@ -570,7 +609,7 @@ then opt in to get `.pagination`.
 #### Results
 
 ```bash
-seclai evals results list <criteriaId> [--page N] [--limit N] [--status S] [--flagged-only] [--time-from ISO] [--time-to ISO]
+seclai evals results list <criteriaId> [--page N] [--limit N] [--status S] [--flagged-only] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai evals results create <criteriaId> --json '{"run_id":"...","score":0.9}'
 ```
 
@@ -579,8 +618,8 @@ seclai evals results create <criteriaId> --json '{"run_id":"...","score":0.9}'
 ```bash
 seclai evals compatible-runs <criteriaId> [--page N] [--limit N] [--started-after ISO]
 seclai evals test-draft <agentId> --json '{"criteria":{...}}'
-seclai evals agent-results <agentId> [--page N] [--limit N] [--status S] [--flagged-only] [--step <stepId>] [--time-from ISO] [--time-to ISO]
-seclai evals agent-runs <agentId> [--page N] [--limit N] [--status S] [--step <stepId>] [--time-from ISO] [--time-to ISO]
+seclai evals agent-results <agentId> [--page N] [--limit N] [--status S] [--flagged-only] [--step <stepId>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
+seclai evals agent-runs <agentId> [--page N] [--limit N] [--status S] [--step <stepId>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai evals non-manual-summary [agentId] [--days N | --start-date YYYY-MM-DD [--end-date YYYY-MM-DD]]   # omit agentId for the whole account
 ```
 
@@ -631,7 +670,7 @@ seclai governance ai decline <conversationId>
 ### Alerts
 
 ```bash
-seclai alerts list [--page N] [--limit N] [--status open] [--agent-id <id>] [--source-connection-id <id>] [--time-from ISO] [--time-to ISO]
+seclai alerts list [--page N] [--limit N] [--status open] [--agent-id <id>] [--source-connection-id <id>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai alerts get <alertId>
 seclai alerts status <alertId> --json '{"status":"resolved"}'
 seclai alerts comment <alertId> --json '{"comment":"Investigating"}'
@@ -783,7 +822,7 @@ seclai cloud-drives update <connectionId> [--name <name>] [--folder-path <path>]
 seclai cloud-drives update <connectionId> --whole-drive
 seclai cloud-drives agents <connectionId>     # agents using the connection
 seclai cloud-drives rejections <connectionId> [--limit N]   # skipped files, newest first
-seclai cloud-drives disconnect <connectionId> # revoke tokens, keep the connection
+seclai cloud-drives disconnect <connectionId> # clear the stored tokens (the grant at the provider is not revoked), keep the connection
 seclai cloud-drives delete <connectionId>
 ```
 

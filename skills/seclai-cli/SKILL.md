@@ -34,7 +34,7 @@ seclai agents runs list <agentId>
 
 | Group | What it covers | Reference |
 | --- | --- | --- |
-| `agents` | Agents, runs, definitions, export/import, input uploads, triggers, the agent gallery, agent AI | [references/agents.md](references/agents.md) |
+| `agents` | Agents, runs, definitions, versions, export/import, input uploads, triggers, the agent gallery, agent AI | [references/agents.md](references/agents.md) |
 | `sources` `contents` `kb` `memory` | Sources and uploads, indexing status, exports, embedding migration, indexed content, knowledge bases, memory banks | [references/knowledge.md](references/knowledge.md) |
 | `evals` | Evaluation criteria, results, runs, agent-level summaries | [references/evaluations.md](references/evaluations.md) |
 | `solutions` `governance` | Solutions, resource links, conversations, solution and governance AI | [references/solutions.md](references/solutions.md) |
@@ -118,6 +118,8 @@ Each version includes the changes of the ones before it:
 | `2026-11-09` | `agents examples list` reads `--query` as a description of what the agent should do and ranks entries by how well they match it, best first, where older versions return only entries containing every word |
 | `2026-11-14` | `agents run` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause |
 | `2026-11-19` | `alerts configs create` accepts the agent alert type `step_failure_continued` |
+| `2026-12-04` | `evals non-manual-summary` rejects a `--start-date` after `--end-date`, or after today (UTC) when `--end-date` is omitted, with a 400 where it returned an all-zero summary |
+| `2026-12-05` | `agents def update`, and `agents create`, `agents update` or `agents preview-import` with an `agent_definition` that carries no `exported_at`, refuse a definition that newly enables provider tools, media generation or a cloud drive on a `prompt_call` whose model has no tool use, where older versions save it; and `models list` and `models get` list no tools for such a model |
 
 To find a run's files, read `.attachments` rather than parsing `.output`: it is
 present on every version, and `.output` stops being JSON at `2026-09-30`.
