@@ -26,14 +26,19 @@ export function register(program: Command, rt: CliRuntime): void {
       .description("List alerts."))
       .option("--status <status>", "Filter by status.", parseFilter)
       .option("--agent-id <id>", "Keep only alerts for this agent.", parseFilter)
-      .option("--source-connection-id <id>", "Keep only alerts for this source connection.", parseFilter),
+      .option("--source-connection-id <id>", "Keep only alerts for this source connection.", parseFilter)
+      .option(
+        "--version-id <id>",
+        "Keep only alerts about a run that started on this agent version, or that count only its runs, including some that the list without this flag leaves out (a version ID, not a tag).",
+        parseFilter,
+      ),
   ).action(async (opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
       printJson(
         rt,
         await client.listAlerts(
-          pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "agentId", "sourceConnectionId"),
+          pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "agentId", "sourceConnectionId", "versionId"),
         ),
       );
     });

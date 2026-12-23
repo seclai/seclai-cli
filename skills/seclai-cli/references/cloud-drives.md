@@ -44,7 +44,7 @@ takes 1 to 200 and defaults to 50.
 
 ```bash
 seclai cloud-drives agents <connectionId>      # agents using the connection
-seclai cloud-drives disconnect <connectionId>  # revoke tokens, keep the connection
+seclai cloud-drives disconnect <connectionId>  # clear the stored tokens (the grant at the provider is not revoked), keep the connection
 seclai cloud-drives delete <connectionId>
 ```
 

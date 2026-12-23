@@ -95,7 +95,7 @@ export function register(program: Command, rt: CliRuntime): void {
   drives
     .command("disconnect")
     .description(
-      "Revoke a connection's tokens and stop its change notifications, keeping the " +
+      "Clear a connection's stored tokens, without revoking the grant at the provider, and stop its change notifications, keeping the " +
         "connection so it can be reconnected from the app.",
     )
     .argument("<connectionId>", "Cloud-drive connection ID.", parseId)

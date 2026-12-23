@@ -76,6 +76,18 @@ function parseEventNames(value: string): string[] {
   return names;
 }
 
+/**
+ * Argument parser for `<tag>`. The SDK refuses `.` and `..` too, but as a
+ * configuration error, whose hint is about the API key.
+ */
+function parseTag(value: string): string {
+  const tag = parseFilter(value);
+  if (tag === "." || tag === "..") {
+    throw new InvalidArgumentError("A tag starts with a letter or digit.");
+  }
+  return tag;
+}
+
 /** Register `agents` commands: CRUD, run (basic/stream/events/poll), runs, definition, export, input uploads, AI assistant. */
 export function register(program: Command, rt: CliRuntime): void {
   const agents = program
@@ -121,7 +133,11 @@ export function register(program: Command, rt: CliRuntime): void {
 
   withJsonInputOptions(agents
     .command("update")
-    .description("Update an agent.")
+    .description(
+      "Update an agent. A change to the workflow (agent_definition) or the prompt_model_auto_* settings saves a " +
+        "version; auto_promote: false keeps it from going live, and needs expected_change_id. Other fields, such as " +
+        "name and the run limits, take effect at once either way.",
+    )
     .argument("<agentId>", "Agent ID.", parseId))
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
@@ -229,7 +245,9 @@ export function register(program: Command, rt: CliRuntime): void {
       "Configure a SLACK_COMMAND trigger: mcp_client_id (the Slack connection), alias (the name people type after " +
         "/seclai), form, scope, channel_ids, activation, allow_dms, visibility, and the turns_* conversation settings. " +
         "Omitted fields are left unchanged. input is ignored by the API: a Slack run's input is the text after " +
-        "/seclai <alias>, or the message the shortcut was used on.",
+        "/seclai <alias>, or the message the shortcut was used on. auto_promote: false, which needs " +
+        "expected_change_id, saves form, visibility, include_invoker_email and notify_failure_after_answer as a " +
+        "version that is not live; the other fields take effect at once either way.",
     )
     .argument("<agentId>", "Agent ID.", parseId)
     .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId), "Config body")
@@ -251,9 +269,10 @@ export function register(program: Command, rt: CliRuntime): void {
   withJsonInputOptions(triggers
     .command("accepted-attachments")
     .description(
-      "Replace the named input attachments a dynamic_input or email_received trigger accepts. " +
+      "Replace the named input attachments a dynamic_input, email_received or slack_command trigger accepts. " +
         "Each slot in accepted_attachments takes name, label, content_types, min (default 0) and max; " +
-        "set accepted_attachments to null to accept any files.",
+        "set accepted_attachments to null to accept any files. auto_promote: false, which needs " +
+        "expected_change_id, saves the change as a version that is not live.",
     )
     .argument("<agentId>", "Agent ID.", parseId)
     .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId), "Accepted attachments")
@@ -293,7 +312,8 @@ export function register(program: Command, rt: CliRuntime): void {
     .description(
       "Replace the run metadata keys a trigger declares. The body is {\"metadata_keys\": [{key, origin, required}]}; " +
         "required defaults to false. It replaces the whole declaration, so a key left out is no longer declared. " +
-        "A run whose metadata sends a custom key the trigger does not declare, or lacks a required one, is refused.",
+        "A run whose metadata sends a custom key the trigger does not declare, or lacks a required one, is refused. " +
+        "auto_promote: false, which needs expected_change_id, saves the change as a version that is not live.",
     )
     .argument("<agentId>", "Agent ID.", parseId)
     .argument("<triggerId>", "Trigger ID, as 'agents get' returns it.", parseId), "Metadata keys")
@@ -316,7 +336,10 @@ export function register(program: Command, rt: CliRuntime): void {
 
   withJsonInputOptions(agents
     .command("run")
-    .description("Run an agent. Use --stream/--events/--poll for different modes.")
+    .description(
+      "Run an agent. Use --stream/--events/--poll for different modes. Set version_id in the body to run a " +
+        "version ID, a version tag or latest instead of the live version.",
+    )
     .argument("<agentId>", "Agent ID.", parseId))
     .option("--stream", "Stream and print final result when done.")
     .option("--events", "Stream SSE events as newline-delimited JSON.")
@@ -431,10 +454,11 @@ export function register(program: Command, rt: CliRuntime): void {
       "Filter by run status (e.g. queued, processing, completed, failed, cancelled).",
       parseFilter,
     )
+    .option("--version-id <id>", "Keep only runs that started on this agent version (a version ID, not a tag).", parseFilter)
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        printJson(rt, await client.listAgentRuns(agentId, pickDefined(opts, "page", "limit", "status")));
+        printJson(rt, await client.listAgentRuns(agentId, pickDefined(opts, "page", "limit", "status", "versionId")));
       });
     });
 
@@ -483,7 +507,7 @@ export function register(program: Command, rt: CliRuntime): void {
 
   runs
     .command("cancel")
-    .description("Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent's call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result.")
+    .description("Cancel an agent run that has not ended: queued, pending, processing, waiting_human or waiting_scheduled. Cancelling a run that another agent's call_agent step is still waiting for also ends the outermost calling run, and every run below it that has not reported its result. An API key bound to an organization member who is not an owner or administrator can cancel only the runs that member started.")
     .argument("<runId>", "Run ID.", parseId)
     .action(async (runId: string) => {
       await run(rt, async () => {
@@ -494,7 +518,7 @@ export function register(program: Command, rt: CliRuntime): void {
 
   withJsonInputOptions(runs
     .command("search")
-    .description("Search agent runs."), "Search body")
+    .description("Search agent runs. Set version_id in the body to keep only runs that started on one agent version."), "Search body")
     .action(async (opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
@@ -556,24 +580,119 @@ export function register(program: Command, rt: CliRuntime): void {
 
   def
     .command("get")
-    .description("Get agent definition.")
+    .description("Get agent definition: the latest version, or the one --version-id names.")
     .argument("<agentId>", "Agent ID.", parseId)
-    .action(async (agentId: string) => {
+    .option("--version-id <version>", "Version to read: a version ID, a version tag, live or latest.", parseFilter)
+    .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
-        printJson(rt, await client.getAgentDefinition(agentId));
+        printJson(rt, await client.getAgentDefinition(agentId, pickDefined(opts, "versionId")));
       });
     });
 
   withJsonInputOptions(def
     .command("update")
-    .description("Update agent definition.")
+    .description(
+      "Update agent definition. The body takes definition and expected_change_id, the latest_change_id from " +
+        "'agents def get'; the update is refused with a 409 when a newer version exists. auto_promote: false " +
+        "saves the version without making it live.",
+    )
     .argument("<agentId>", "Agent ID.", parseId), "Definition body")
     .action(async (agentId: string, opts) => {
       await run(rt, async () => {
         const client = createClient(program.opts<GlobalOptions>());
         const body = await readJsonInput(rt, { json: opts.json, jsonFile: opts.jsonFile });
         printJson(rt, await client.updateAgentDefinition(agentId, body as Parameters<typeof client.updateAgentDefinition>[1]));
+      });
+    });
+
+  // --- Versions ---
+
+  const versions = agents
+    .command("versions")
+    .description("Agent versions: list, promote and tag them. Needs a plan with agent versioning.");
+
+  withPageListOptions(versions
+    .command("list")
+    .description("List an agent's versions, newest first, saying which is live, which is latest, and the tags on each.")
+    .argument("<agentId>", "Agent ID.", parseId))
+    .action(async (agentId: string, opts) => {
+      await run(rt, async () => {
+        const client = createClient(program.opts<GlobalOptions>());
+        printJson(rt, await client.listAgentVersions(agentId, pickDefined(opts, "page", "limit")));
+      });
+    });
+
+  withPageListOptions(versions
+    .command("history")
+    .description("List every recorded move of an agent's live version and of its version tags, newest first.")
+    .argument("<agentId>", "Agent ID.", parseId))
+    .action(async (agentId: string, opts) => {
+      await run(rt, async () => {
+        const client = createClient(program.opts<GlobalOptions>());
+        printJson(rt, await client.listAgentVersionHistory(agentId, pickDefined(opts, "page", "limit")));
+      });
+    });
+
+  versions
+    .command("promote")
+    .description(
+      "Make a version live: every run that names no version then runs it. Runs in flight keep theirs. " +
+        "warnings in the result lists what the version leaves uncovered or broken.",
+    )
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<versionId>", "Version ID, as 'agents versions list' returns it (not a tag).", parseId)
+    .action(async (agentId: string, versionId: string) => {
+      await run(rt, async () => {
+        const client = createClient(program.opts<GlobalOptions>());
+        printJson(rt, await client.promoteAgentVersion(agentId, versionId));
+      });
+    });
+
+  const versionTags = versions.command("tags").description("Version tags: names, such as staging, for a version of an agent.");
+
+  withPageListOptions(versionTags
+    .command("list")
+    .description(
+      "List the tag names used across the account's agents. For the tags of one agent, use 'agents versions list'.",
+    ))
+    .action(async (opts) => {
+      await run(rt, async () => {
+        const client = createClient(program.opts<GlobalOptions>());
+        printJson(rt, await client.listVersionTagNames(pickDefined(opts, "page", "limit")));
+      });
+    });
+
+  versionTags
+    .command("set")
+    .description(
+      "Put a tag on a version, moving it there if another version of the agent has it. Runs that name the tag " +
+        "then run this version; the live version does not change.",
+    )
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument(
+      "<tag>",
+      "Tag: 1-64 letters, digits, '.', '_' and '-', starting with a letter or digit, stored lowercase. " +
+        "live, latest and version IDs are refused.",
+      parseTag,
+    )
+    .argument("<versionId>", "Version ID, as 'agents versions list' returns it (not a tag).", parseId)
+    .action(async (agentId: string, tag: string, versionId: string) => {
+      await run(rt, async () => {
+        const client = createClient(program.opts<GlobalOptions>());
+        printJson(rt, await client.setAgentVersionTag(agentId, tag, versionId));
+      });
+    });
+
+  versionTags
+    .command("remove")
+    .description("Remove a tag from an agent. The version it was on stays; runs that name the tag are then refused.")
+    .argument("<agentId>", "Agent ID.", parseId)
+    .argument("<tag>", "Tag.", parseTag)
+    .action(async (agentId: string, tag: string) => {
+      await run(rt, async () => {
+        const client = createClient(program.opts<GlobalOptions>());
+        printJson(rt, await client.removeAgentVersionTag(agentId, tag));
       });
     });
 

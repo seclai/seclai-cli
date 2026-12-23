@@ -1,6 +1,6 @@
 # Agents
 
-Agents, their runs, definitions, export/import, input uploads, triggers, and the
+Agents, their runs, definitions, versions, export/import, input uploads, triggers, and the
 agent AI assistant.
 
 ## CRUD and lifecycle
@@ -26,7 +26,7 @@ seclai agents callers <agentId>
 # alias, sender allowlist and inbound-handling flags for an EMAIL_RECEIVED trigger
 seclai agents triggers email-config <agentId> <triggerId> --json '{"alias":"support"}'
 
-# Named input attachments a dynamic_input or email_received trigger accepts.
+# Named input attachments a dynamic_input, email_received or slack_command trigger accepts.
 # Steps reference them as {{agent.attachments.<name>}}; min defaults to 0.
 seclai agents triggers accepted-attachments <agentId> <triggerId> \
   --json '{"accepted_attachments":[{"name":"invoice","content_types":["application/pdf"],"min":1,"max":1}]}'
@@ -91,11 +91,11 @@ check `result_reported_at`, not `status`.
 ## Runs
 
 ```bash
-seclai agents runs list <agentId> [--page N] [--limit N] [--status <status>]
+seclai agents runs list <agentId> [--page N] [--limit N] [--status <status>] [--version-id <id>]
 seclai agents runs get <runId> [--include-step-outputs]
 seclai agents runs cancel <runId>
 seclai agents runs delete <runId>  # deprecated alias for `runs cancel`; the API has no delete-a-run operation
-seclai agents runs search --json '{"query":"..."}'
+seclai agents runs search --json '{"query":"...","version_id":"<versionId>"}'   # version_id is optional
 seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N]
 
 # Download a file of a run, or one byte range of it (zero-based; --range-end is
@@ -110,9 +110,46 @@ command; see "Downloads" in [SKILL.md](../SKILL.md).
 ## Definitions
 
 ```bash
-seclai agents def get <agentId>
-seclai agents def update <agentId> --json '{"steps":[{"step_type":"llm","config":{}}]}'
+# A version ID, a version tag, live or latest; without --version-id, the latest
+seclai agents def get <agentId> [--version-id <version>]
+# expected_change_id is the latest_change_id that `def get` returned
+seclai agents def update <agentId> --json '{"definition":{...},"expected_change_id":"<latest_change_id>"}'
 ```
+
+## Versions
+
+```bash
+# Newest first: which is live, which is latest, and the tags on each
+seclai agents versions list <agentId> [--page N] [--limit N]
+
+# Save a draft without making it live, run it, then make it live
+seclai agents def get <agentId> > def.json
+jq '{definition, expected_change_id: .latest_change_id, auto_promote: false}' def.json \
+  | seclai agents def update <agentId> --json-file -        # change_id is the new version
+seclai agents run <agentId> --json '{"input":"Hello","version_id":"<versionId>"}'
+seclai agents versions promote <agentId> <versionId>
+
+# Name a version with a tag, and run by the tag
+seclai agents versions tags set <agentId> staging <versionId>
+seclai agents run <agentId> --json '{"input":"Hello","version_id":"staging"}'
+seclai agents versions tags remove <agentId> staging
+seclai agents versions tags list                             # names used across the account
+
+# Every move of the live version and of tags, newest first
+seclai agents versions history <agentId> [--page N] [--limit N]
+```
+
+These commands, naming a version other than `live` to run or read, and
+`auto_promote: false` need a plan with agent versioning; without one the API
+answers 403. The `--version-id` filters on `agents runs list`, `alerts list`,
+`evals results list`, `evals agent-results` and `evals agent-runs` do not. They
+take a version ID, not a tag.
+
+A version holds the workflow, the trigger settings a run reads and the model
+upgrade and rollback settings. `auto_promote: false` also works in the body of
+`agents update` and of `agents triggers slack-config`, `accepted-attachments` and
+`metadata-keys set`, where it needs `expected_change_id`. Other fields, such as
+an agent's name or a Slack trigger's `alias`, take effect at once either way.
 
 ## Export and import
 

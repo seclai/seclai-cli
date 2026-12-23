@@ -114,7 +114,8 @@ export function register(program: Command, rt: CliRuntime): void {
       .description("List results for criteria.")
       .argument("<criteriaId>", "Criteria ID.", parseId))
       .option("--status <status>", "Keep only one result status.", parseFilter)
-      .option("--flagged-only", "Keep only flagged results."),
+      .option("--flagged-only", "Keep only flagged results.")
+      .option("--version-id <id>", "Keep only results from runs that started on this agent version (a version ID, not a tag).", parseFilter),
   ).action(async (criteriaId: string, opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
@@ -122,7 +123,7 @@ export function register(program: Command, rt: CliRuntime): void {
         rt,
         await client.listEvaluationResults(
           criteriaId,
-          pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "flaggedOnly"),
+          pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "flaggedOnly", "versionId"),
         ),
       );
     });
@@ -173,7 +174,8 @@ export function register(program: Command, rt: CliRuntime): void {
       .argument("<agentId>", "Agent ID.", parseId))
       .option("--status <status>", "Keep only one result status.", parseFilter)
       .option("--flagged-only", "Keep only flagged results.")
-      .option("--step <stepId>", "Keep only results for this agent step.", parseFilter),
+      .option("--step <stepId>", "Keep only results for this agent step.", parseFilter)
+      .option("--version-id <id>", "Keep only results from runs that started on this agent version (a version ID, not a tag).", parseFilter),
   ).action(async (agentId: string, opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
@@ -181,7 +183,7 @@ export function register(program: Command, rt: CliRuntime): void {
         rt,
         await client.listAgentEvaluationResults(
           agentId,
-          pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "flaggedOnly", "step"),
+          pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "flaggedOnly", "step", "versionId"),
         ),
       );
     });
@@ -193,13 +195,14 @@ export function register(program: Command, rt: CliRuntime): void {
       .description("List evaluation run summaries for an agent.")
       .argument("<agentId>", "Agent ID.", parseId))
       .option("--status <status>", "Keep only one result status.", parseFilter)
-      .option("--step <stepId>", "Keep only runs for this agent step.", parseFilter),
+      .option("--step <stepId>", "Keep only runs for this agent step.", parseFilter)
+      .option("--version-id <id>", "Keep only summaries from runs that started on this agent version (a version ID, not a tag).", parseFilter),
   ).action(async (agentId: string, opts) => {
     await run(rt, async () => {
       const client = createClient(program.opts<GlobalOptions>());
       printJson(
         rt,
-        await client.listEvaluationRuns(agentId, pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "step")),
+        await client.listEvaluationRuns(agentId, pickDefined(opts, "page", "limit", "timeFrom", "timeTo", "status", "step", "versionId")),
       );
     });
   });

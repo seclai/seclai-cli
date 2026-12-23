@@ -46,7 +46,7 @@ seclai agents runs list <agentId>
 
 | Group | What it covers | Reference |
 | --- | --- | --- |
-| \`agents\` | Agents, runs, definitions, export/import, input uploads, triggers, the agent gallery, agent AI | [references/agents.md](references/agents.md) |
+| \`agents\` | Agents, runs, definitions, versions, export/import, input uploads, triggers, the agent gallery, agent AI | [references/agents.md](references/agents.md) |
 | \`sources\` \`contents\` \`kb\` \`memory\` | Sources and uploads, indexing status, exports, embedding migration, indexed content, knowledge bases, memory banks | [references/knowledge.md](references/knowledge.md) |
 | \`evals\` | Evaluation criteria, results, runs, agent-level summaries | [references/evaluations.md](references/evaluations.md) |
 | \`solutions\` \`governance\` | Solutions, resource links, conversations, solution and governance AI | [references/solutions.md](references/solutions.md) |
@@ -130,6 +130,8 @@ Each version includes the changes of the ones before it:
 | \`2026-11-09\` | \`agents examples list\` reads \`--query\` as a description of what the agent should do and ranks entries by how well they match it, best first, where older versions return only entries containing every word |
 | \`2026-11-14\` | \`agents run\` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause |
 | \`2026-11-19\` | \`alerts configs create\` accepts the agent alert type \`step_failure_continued\` |
+| \`2026-12-04\` | \`evals non-manual-summary\` rejects a \`--start-date\` after \`--end-date\`, or after today (UTC) when \`--end-date\` is omitted, with a 400 where it returned an all-zero summary |
+| \`2026-12-05\` | \`agents def update\`, and \`agents create\`, \`agents update\` or \`agents preview-import\` with an \`agent_definition\` that carries no \`exported_at\`, refuse a definition that newly enables provider tools, media generation or a cloud drive on a \`prompt_call\` whose model has no tool use, where older versions save it; and \`models list\` and \`models get\` list no tools for such a model |
 
 To find a run's files, read \`.attachments\` rather than parsing \`.output\`: it is
 present on every version, and \`.output\` stops being JSON at \`2026-09-30\`.
@@ -191,7 +193,7 @@ seclai me   # account ID and organization memberships
 ` },
   { name: "references/agents.md", content: `# Agents
 
-Agents, their runs, definitions, export/import, input uploads, triggers, and the
+Agents, their runs, definitions, versions, export/import, input uploads, triggers, and the
 agent AI assistant.
 
 ## CRUD and lifecycle
@@ -217,7 +219,7 @@ seclai agents callers <agentId>
 # alias, sender allowlist and inbound-handling flags for an EMAIL_RECEIVED trigger
 seclai agents triggers email-config <agentId> <triggerId> --json '{"alias":"support"}'
 
-# Named input attachments a dynamic_input or email_received trigger accepts.
+# Named input attachments a dynamic_input, email_received or slack_command trigger accepts.
 # Steps reference them as {{agent.attachments.<name>}}; min defaults to 0.
 seclai agents triggers accepted-attachments <agentId> <triggerId> \\
   --json '{"accepted_attachments":[{"name":"invoice","content_types":["application/pdf"],"min":1,"max":1}]}'
@@ -282,11 +284,11 @@ check \`result_reported_at\`, not \`status\`.
 ## Runs
 
 \`\`\`bash
-seclai agents runs list <agentId> [--page N] [--limit N] [--status <status>]
+seclai agents runs list <agentId> [--page N] [--limit N] [--status <status>] [--version-id <id>]
 seclai agents runs get <runId> [--include-step-outputs]
 seclai agents runs cancel <runId>
 seclai agents runs delete <runId>  # deprecated alias for \`runs cancel\`; the API has no delete-a-run operation
-seclai agents runs search --json '{"query":"..."}'
+seclai agents runs search --json '{"query":"...","version_id":"<versionId>"}'   # version_id is optional
 seclai agents runs eval-results <agentId> <runId> [--page N] [--limit N]
 
 # Download a file of a run, or one byte range of it (zero-based; --range-end is
@@ -301,9 +303,46 @@ command; see "Downloads" in [SKILL.md](../SKILL.md).
 ## Definitions
 
 \`\`\`bash
-seclai agents def get <agentId>
-seclai agents def update <agentId> --json '{"steps":[{"step_type":"llm","config":{}}]}'
+# A version ID, a version tag, live or latest; without --version-id, the latest
+seclai agents def get <agentId> [--version-id <version>]
+# expected_change_id is the latest_change_id that \`def get\` returned
+seclai agents def update <agentId> --json '{"definition":{...},"expected_change_id":"<latest_change_id>"}'
 \`\`\`
+
+## Versions
+
+\`\`\`bash
+# Newest first: which is live, which is latest, and the tags on each
+seclai agents versions list <agentId> [--page N] [--limit N]
+
+# Save a draft without making it live, run it, then make it live
+seclai agents def get <agentId> > def.json
+jq '{definition, expected_change_id: .latest_change_id, auto_promote: false}' def.json \\
+  | seclai agents def update <agentId> --json-file -        # change_id is the new version
+seclai agents run <agentId> --json '{"input":"Hello","version_id":"<versionId>"}'
+seclai agents versions promote <agentId> <versionId>
+
+# Name a version with a tag, and run by the tag
+seclai agents versions tags set <agentId> staging <versionId>
+seclai agents run <agentId> --json '{"input":"Hello","version_id":"staging"}'
+seclai agents versions tags remove <agentId> staging
+seclai agents versions tags list                             # names used across the account
+
+# Every move of the live version and of tags, newest first
+seclai agents versions history <agentId> [--page N] [--limit N]
+\`\`\`
+
+These commands, naming a version other than \`live\` to run or read, and
+\`auto_promote: false\` need a plan with agent versioning; without one the API
+answers 403. The \`--version-id\` filters on \`agents runs list\`, \`alerts list\`,
+\`evals results list\`, \`evals agent-results\` and \`evals agent-runs\` do not. They
+take a version ID, not a tag.
+
+A version holds the workflow, the trigger settings a run reads and the model
+upgrade and rollback settings. \`auto_promote: false\` also works in the body of
+\`agents update\` and of \`agents triggers slack-config\`, \`accepted-attachments\` and
+\`metadata-keys set\`, where it needs \`expected_change_id\`. Other fields, such as
+an agent's name or a Slack trigger's \`alias\`, take effect at once either way.
 
 ## Export and import
 
@@ -413,7 +452,7 @@ Model-catalog alerts are separate — see [models.md](models.md).
 ## Alerts
 
 \`\`\`bash
-seclai alerts list [--page N] [--limit N] [--status <status>] [--agent-id <id>] [--source-connection-id <id>] [--time-from ISO] [--time-to ISO]
+seclai alerts list [--page N] [--limit N] [--status <status>] [--agent-id <id>] [--source-connection-id <id>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai alerts get <alertId>
 seclai alerts status <alertId> --json '{"status":"resolved"}'
 seclai alerts comment <alertId> --json '{"comment":"Fixed the issue"}'
@@ -494,7 +533,7 @@ takes 1 to 200 and defaults to 50.
 
 \`\`\`bash
 seclai cloud-drives agents <connectionId>      # agents using the connection
-seclai cloud-drives disconnect <connectionId>  # revoke tokens, keep the connection
+seclai cloud-drives disconnect <connectionId>  # clear the stored tokens (the grant at the provider is not revoked), keep the connection
 seclai cloud-drives delete <connectionId>
 \`\`\`
 
@@ -619,10 +658,10 @@ get \`.pagination\`.
 
 ## Viewing results
 \`\`\`bash
-seclai evals results list <criteriaId> [--page N] [--limit N] [--status S] [--flagged-only] [--time-from ISO] [--time-to ISO]
+seclai evals results list <criteriaId> [--page N] [--limit N] [--status S] [--flagged-only] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai evals compatible-runs <criteriaId> [--page N] [--limit N] [--started-after ISO]
-seclai evals agent-results <agentId> [--page N] [--limit N] [--status S] [--flagged-only] [--step <stepId>] [--time-from ISO] [--time-to ISO]
-seclai evals agent-runs <agentId> [--page N] [--limit N] [--status S] [--step <stepId>] [--time-from ISO] [--time-to ISO]
+seclai evals agent-results <agentId> [--page N] [--limit N] [--status S] [--flagged-only] [--step <stepId>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
+seclai evals agent-runs <agentId> [--page N] [--limit N] [--status S] [--step <stepId>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 \`\`\`
 ` },
   { name: "references/knowledge.md", content: `# Sources, content, knowledge bases and memory banks

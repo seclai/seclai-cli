@@ -44,6 +44,10 @@ export const API_VERSION_NOTES: Record<string, string> = {
   "2026-11-14":
     "`agents run` is refused with a 409, and no run is created, for an agent whose definition fails to validate, where older versions return the run already failed with the validation error as its cause.",
   "2026-11-19": "`alerts configs create` accepts the agent alert type step_failure_continued.",
+  "2026-12-04":
+    "`evals non-manual-summary` rejects a --start-date after --end-date, or after today (UTC) when --end-date is omitted, with a 400 where it returned an all-zero summary.",
+  "2026-12-05":
+    "`agents def update`, and `agents create`, `agents update` or `agents preview-import` with an agent_definition that carries no exported_at, refuse a definition that newly enables provider tools, media generation or a cloud drive on a prompt_call whose model has no tool use, where older versions save it; and `models list` and `models get` list no tools for such a model.",
 };
 
 /** The versions and their notes as a help block, oldest first. */

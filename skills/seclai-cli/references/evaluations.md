@@ -48,8 +48,8 @@ get `.pagination`.
 
 ## Viewing results
 ```bash
-seclai evals results list <criteriaId> [--page N] [--limit N] [--status S] [--flagged-only] [--time-from ISO] [--time-to ISO]
+seclai evals results list <criteriaId> [--page N] [--limit N] [--status S] [--flagged-only] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 seclai evals compatible-runs <criteriaId> [--page N] [--limit N] [--started-after ISO]
-seclai evals agent-results <agentId> [--page N] [--limit N] [--status S] [--flagged-only] [--step <stepId>] [--time-from ISO] [--time-to ISO]
-seclai evals agent-runs <agentId> [--page N] [--limit N] [--status S] [--step <stepId>] [--time-from ISO] [--time-to ISO]
+seclai evals agent-results <agentId> [--page N] [--limit N] [--status S] [--flagged-only] [--step <stepId>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
+seclai evals agent-runs <agentId> [--page N] [--limit N] [--status S] [--step <stepId>] [--version-id <id>] [--time-from ISO] [--time-to ISO]
 ```
